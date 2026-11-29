@@ -1,21 +1,52 @@
-import { Car } from "lucide-react";
 import type { Metadata } from "next";
+import { redirect } from "next/navigation";
+import { Suspense } from "react";
+import { GarageBoard } from "@/components/garage/garage-board";
+import { createGarageService } from "@/modules/garage/service";
+import { createReservationsService } from "@/modules/reservations/service";
+import { requireApprovedMembership } from "@/shared/security/guards";
 
 export const metadata: Metadata = {
   title: "Garagem",
 };
 
+async function GarageContent() {
+  let actor: Awaited<ReturnType<typeof requireApprovedMembership>>;
+  try {
+    actor = await requireApprovedMembership();
+  } catch {
+    redirect("/login");
+  }
+
+  const garageService = createGarageService();
+  const reservationsService = createReservationsService();
+
+  const [initialMaps, initialListings, reservations] = await Promise.all([
+    garageService.listMaps({ actor }),
+    garageService.listActiveListings({ actor }),
+    reservationsService.listMyReservations({ actor }),
+  ]);
+
+  return (
+    <GarageBoard
+      currentUserId={actor.user.id}
+      initialMaps={initialMaps}
+      initialListings={initialListings}
+      initialOutgoingReservations={reservations.outgoing}
+    />
+  );
+}
+
 export default function GaragePage() {
   return (
-    <section className="space-y-3 rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-6 text-center">
-      <div className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-teal-100 text-teal-700">
-        <Car className="h-6 w-6" aria-hidden="true" />
-      </div>
-      <h1 className="text-lg font-bold text-slate-900">Mural de Garagem</h1>
-      <p className="text-sm text-slate-600">
-        Acesso liberado para moradores aprovados. O mural de vagas será
-        implementado na próxima etapa.
-      </p>
-    </section>
+    <Suspense
+      fallback={
+        <div className="py-10 text-center text-sm text-slate-500">
+          Carregando mural de garagem...
+        </div>
+      }
+    >
+      <GarageContent />
+    </Suspense>
   );
 }

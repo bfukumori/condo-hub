@@ -6,6 +6,7 @@ import { Suspense } from "react";
 import { LogoutButton } from "@/components/auth/logout-button";
 import { MyListingsSection } from "@/components/profile/my-listings-section";
 import { createClassifiedsService } from "@/modules/classifieds/service";
+import { createGarageService } from "@/modules/garage/service";
 import { createReservationsService } from "@/modules/reservations/service";
 import { requireApprovedMembership } from "@/shared/security/guards";
 
@@ -22,10 +23,12 @@ async function ProfileContent() {
   }
 
   const classifiedsService = createClassifiedsService();
+  const garageService = createGarageService();
   const reservationsService = createReservationsService();
 
-  const [myClassifieds, reservations] = await Promise.all([
+  const [myClassifieds, myGarageListings, reservations] = await Promise.all([
     classifiedsService.listMyClassifieds({ actor: ctx }),
+    garageService.listMyListings({ actor: ctx }),
     reservationsService.listMyReservations({ actor: ctx }),
   ]);
 
@@ -79,6 +82,7 @@ async function ProfileContent() {
 
       <MyListingsSection
         initialClassifieds={myClassifieds}
+        initialGarageListings={myGarageListings}
         initialIncomingReservations={reservations.incoming}
         initialOutgoingReservations={reservations.outgoing}
       />

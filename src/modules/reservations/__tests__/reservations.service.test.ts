@@ -14,6 +14,8 @@ interface FakeListing {
   id: string;
   condominiumId: string;
   authorId: string;
+  targetType: ReservationTargetType;
+  garageType?: "MONTHLY" | "DAILY" | "LOAN" | "REQUEST";
   title: string;
   status: ListingStatus;
   expiresAt: Date;
@@ -62,6 +64,7 @@ function createFakeReservationsRepo() {
       id: "11111111-1111-4111-8111-111111111111",
       condominiumId: "condo-1",
       authorId: "owner-1",
+      targetType: "CLASSIFIED",
       title: "Patinete elétrico",
       status: "AVAILABLE",
       expiresAt: new Date("2026-06-15T12:00:00Z"),
@@ -70,9 +73,30 @@ function createFakeReservationsRepo() {
       id: "22222222-2222-4222-8222-222222222222",
       condominiumId: "condo-1",
       authorId: "owner-1",
+      targetType: "CLASSIFIED",
       title: "Item expirado",
       status: "AVAILABLE",
       expiresAt: new Date("2026-04-01T12:00:00Z"),
+    },
+    {
+      id: "33333333-3333-4333-8333-333333333333",
+      condominiumId: "condo-1",
+      authorId: "owner-1",
+      targetType: "GARAGE",
+      garageType: "MONTHLY",
+      title: "Vaga 18 Subsolo 1",
+      status: "AVAILABLE",
+      expiresAt: new Date("2099-01-01T00:00:00Z"),
+    },
+    {
+      id: "44444444-4444-4444-8444-444444444444",
+      condominiumId: "condo-1",
+      authorId: "owner-1",
+      targetType: "GARAGE",
+      garageType: "REQUEST",
+      title: "Procuro vaga coberta",
+      status: "AVAILABLE",
+      expiresAt: new Date("2099-01-01T00:00:00Z"),
     },
   ];
 
@@ -112,10 +136,20 @@ function createFakeReservationsRepo() {
       now,
     }) {
       const listing = listings.find(
-        (l) => l.id === targetId && l.condominiumId === condominiumId,
+        (l) =>
+          l.id === targetId &&
+          l.condominiumId === condominiumId &&
+          l.targetType === targetType,
       );
       if (!listing) {
         throw new AppError("TARGET_NOT_FOUND", 404, "Anúncio não encontrado.");
+      }
+      if (listing.targetType === "GARAGE" && listing.garageType === "REQUEST") {
+        throw new AppError(
+          "CANNOT_RESERVE_REQUEST",
+          400,
+          "Pedidos de vaga não podem ser reservados.",
+        );
       }
       if (listing.authorId === requesterId) {
         throw new AppError(
@@ -330,5 +364,42 @@ describe("reservations service", () => {
         },
       }),
     ).rejects.toMatchObject({ code: "TARGET_NOT_FOUND", statusCode: 404 });
+  });
+
+  it("supports GARAGE offer reservation transitions and blocks reserving GARAGE REQUEST posts", async () => {
+    const { listings, repository } = createFakeReservationsRepo();
+    const service = createReservationsService(repository, () => validNow);
+
+    const owner = makeActor("owner-1", "condo-1");
+    const resident = makeActor("resident-a", "condo-1");
+    const garageOfferId = "33333333-3333-4333-8333-333333333333";
+    const garageRequestId = "44444444-4444-4444-8444-444444444444";
+
+    await expect(
+      service.createReservation({
+        actor: resident,
+        input: { targetType: "GARAGE", targetId: garageRequestId },
+      }),
+    ).rejects.toMatchObject({
+      code: "CANNOT_RESERVE_REQUEST",
+      statusCode: 400,
+    });
+
+    const reserved = await service.createReservation({
+      actor: resident,
+      input: { targetType: "GARAGE", targetId: garageOfferId },
+    });
+    expect(reserved.targetType).toBe("GARAGE");
+    expect(reserved.targetStatus).toBe("RESERVED");
+
+    const cancelled = await service.reviewReservation({
+      actor: owner,
+      reservationId: reserved.id,
+      input: { action: "CANCEL" },
+    });
+    expect(cancelled.targetStatus).toBe("AVAILABLE");
+    expect(listings.find((l) => l.id === garageOfferId)?.status).toBe(
+      "AVAILABLE",
+    );
   });
 });

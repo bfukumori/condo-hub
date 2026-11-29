@@ -11,25 +11,24 @@ interface PresignResponse {
   };
 }
 
-export interface UploadedClassifiedPhoto {
+export interface UploadedPhotoResult {
   publicUrl: string;
   originalBytes: number;
   compressedBytes: number;
 }
 
-export async function uploadClassifiedPhoto(
+async function uploadScopedPhoto(
   file: File,
-): Promise<UploadedClassifiedPhoto> {
-  const compressed = await compressImageFile(file, {
-    maxWidth: 1080,
-    quality: 0.8,
-  });
+  scope: "classified" | "garage-map",
+  options: { maxWidth: number; quality: number },
+): Promise<UploadedPhotoResult> {
+  const compressed = await compressImageFile(file, options);
 
   const presignRes = await fetch("/api/uploads/presign", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      scope: "classified",
+      scope,
       contentType: compressed.contentType,
       sizeBytes: compressed.compressedBytes,
     }),
@@ -55,7 +54,7 @@ export async function uploadClassifiedPhoto(
   });
 
   if (!uploadRes.ok) {
-    throw new Error("Falha ao enviar a foto para o armazenamento.");
+    throw new Error("Falha ao enviar a imagem para o armazenamento.");
   }
 
   return {
@@ -63,4 +62,20 @@ export async function uploadClassifiedPhoto(
     originalBytes: compressed.originalBytes,
     compressedBytes: compressed.compressedBytes,
   };
+}
+
+export function uploadClassifiedPhoto(
+  file: File,
+): Promise<UploadedPhotoResult> {
+  return uploadScopedPhoto(file, "classified", {
+    maxWidth: 1080,
+    quality: 0.8,
+  });
+}
+
+export function uploadGarageMapPhoto(file: File): Promise<UploadedPhotoResult> {
+  return uploadScopedPhoto(file, "garage-map", {
+    maxWidth: 1600,
+    quality: 0.85,
+  });
 }

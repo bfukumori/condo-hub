@@ -248,12 +248,20 @@ export function createReservationsRepository(
               id: true,
               authorId: true,
               title: true,
+              type: true,
               status: true,
             },
           });
 
           if (!listing) {
             throw new AppError("TARGET_NOT_FOUND", 404, "Vaga não encontrada.");
+          }
+          if (listing.type === "REQUEST") {
+            throw new AppError(
+              "CANNOT_RESERVE_REQUEST",
+              400,
+              "Pedidos de vaga não podem ser reservados.",
+            );
           }
           if (listing.authorId === requesterId) {
             throw new AppError(

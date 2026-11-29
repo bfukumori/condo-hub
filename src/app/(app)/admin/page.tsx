@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
-import { AdminMembershipsPanel } from "@/components/admin/admin-memberships-panel";
+import { AdminDashboardTabs } from "@/components/admin/admin-dashboard-tabs";
+import { createGarageService } from "@/modules/garage/service";
 import { createMembershipsService } from "@/modules/memberships/service";
 import { isAppError } from "@/shared/http/errors";
 import { requireCondominiumAdmin } from "@/shared/security/guards";
@@ -21,18 +22,24 @@ async function AdminPanelContent() {
     redirect("/login");
   }
 
-  const service = createMembershipsService();
-  const initialMemberships = await service.listCondominiumMemberships({
-    actor,
-    query: {},
-  });
+  const membershipsService = createMembershipsService();
+  const garageService = createGarageService();
+
+  const [initialMemberships, initialGarageMaps] = await Promise.all([
+    membershipsService.listCondominiumMemberships({
+      actor,
+      query: {},
+    }),
+    garageService.listMaps({ actor }),
+  ]);
 
   return (
-    <AdminMembershipsPanel
+    <AdminDashboardTabs
       condominiumName={actor.membership.condominiumName}
       condominiumSlug={actor.membership.condominiumSlug}
       currentMembershipId={actor.membership.id}
       initialMemberships={initialMemberships}
+      initialGarageMaps={initialGarageMaps}
     />
   );
 }
