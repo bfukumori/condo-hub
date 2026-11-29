@@ -1,0 +1,334 @@
+import { describe, expect, it } from "vitest";
+import type {
+  ListingStatus,
+  ReservationStatus,
+  ReservationTargetType,
+} from "@/generated/prisma/client";
+import { AppError } from "@/shared/http/errors";
+import type { ApprovedMembershipContext } from "@/shared/security/guards";
+import type { ReservationsRepository } from "../repository";
+import type { ReservationDetailDto } from "../schema";
+import { createReservationsService } from "../service";
+
+interface FakeListing {
+  id: string;
+  condominiumId: string;
+  authorId: string;
+  title: string;
+  status: ListingStatus;
+  expiresAt: Date;
+}
+
+interface FakeReservation {
+  id: string;
+  condominiumId: string;
+  targetType: ReservationTargetType;
+  targetId: string;
+  requesterId: string;
+  ownerId: string;
+  status: ReservationStatus;
+  createdAt: Date;
+}
+
+function makeActor(
+  userId: string,
+  condominiumId = "condo-1",
+): ApprovedMembershipContext {
+  return {
+    condominiumId,
+    user: {
+      id: userId,
+      email: `${userId}@test.com`,
+      fullName: `Morador ${userId}`,
+      whatsappMasked: "(11) 9****-**89",
+    },
+    membership: {
+      id: `mem-${userId}`,
+      userId,
+      condominiumId,
+      condominiumName: "Residencial Aurora",
+      condominiumSlug: "residencial-aurora",
+      block: "Torre B",
+      unit: "202",
+      role: "RESIDENT",
+      status: "APPROVED",
+    },
+  };
+}
+
+function createFakeReservationsRepo() {
+  const listings: FakeListing[] = [
+    {
+      id: "11111111-1111-4111-8111-111111111111",
+      condominiumId: "condo-1",
+      authorId: "owner-1",
+      title: "Patinete elétrico",
+      status: "AVAILABLE",
+      expiresAt: new Date("2026-06-15T12:00:00Z"),
+    },
+    {
+      id: "22222222-2222-4222-8222-222222222222",
+      condominiumId: "condo-1",
+      authorId: "owner-1",
+      title: "Item expirado",
+      status: "AVAILABLE",
+      expiresAt: new Date("2026-04-01T12:00:00Z"),
+    },
+  ];
+
+  const reservations: FakeReservation[] = [];
+  let seq = 1;
+
+  function toDto(row: FakeReservation): ReservationDetailDto {
+    const listing = listings.find((l) => l.id === row.targetId);
+    return {
+      ...row,
+      targetTitle: listing?.title ?? "Item",
+      targetStatus: listing?.status ?? "AVAILABLE",
+      createdAt: row.createdAt.toISOString(),
+      requester: {
+        id: row.requesterId,
+        firstName: row.requesterId,
+        block: "Torre B",
+        unit: "202",
+        whatsappMasked: "(11) 9****-**89",
+      },
+      owner: {
+        id: row.ownerId,
+        firstName: row.ownerId,
+        block: "Torre A",
+        unit: "101",
+        whatsappMasked: "(11) 9****-**01",
+      },
+    };
+  }
+
+  const repository: ReservationsRepository = {
+    async createAtomicReservation({
+      condominiumId,
+      targetType,
+      targetId,
+      requesterId,
+      now,
+    }) {
+      const listing = listings.find(
+        (l) => l.id === targetId && l.condominiumId === condominiumId,
+      );
+      if (!listing) {
+        throw new AppError("TARGET_NOT_FOUND", 404, "Anúncio não encontrado.");
+      }
+      if (listing.authorId === requesterId) {
+        throw new AppError(
+          "CANNOT_RESERVE_OWN_ITEM",
+          400,
+          "Você não pode reservar o próprio anúncio.",
+        );
+      }
+      if (listing.expiresAt.getTime() <= now.getTime()) {
+        throw new AppError("ITEM_EXPIRED", 409, "Este anúncio já expirou.");
+      }
+      if (listing.status !== "AVAILABLE") {
+        throw new AppError(
+          "ITEM_NOT_AVAILABLE",
+          409,
+          "Este item não está mais disponível para reserva.",
+        );
+      }
+
+      // Atomic flip to RESERVED before async yield
+      listing.status = "RESERVED";
+      seq += 1;
+      const created: FakeReservation = {
+        id: `res-${seq}`,
+        condominiumId,
+        targetType,
+        targetId,
+        requesterId,
+        ownerId: listing.authorId,
+        status: "PENDING_OWNER",
+        createdAt: now,
+      };
+      reservations.push(created);
+      return toDto(created);
+    },
+
+    async updateAtomicReservationStatus({
+      reservationId,
+      condominiumId,
+      ownerId,
+      action,
+      completeListing,
+    }) {
+      const reservation = reservations.find(
+        (r) => r.id === reservationId && r.condominiumId === condominiumId,
+      );
+      if (!reservation) {
+        throw new AppError("RESERVATION_NOT_FOUND", 404, "Não encontrada.");
+      }
+      if (reservation.ownerId !== ownerId) {
+        throw new AppError("FORBIDDEN", 403, "Sem permissão.");
+      }
+      if (reservation.status === "CANCELLED") {
+        throw new AppError(
+          "RESERVATION_ALREADY_CANCELLED",
+          409,
+          "Já cancelada.",
+        );
+      }
+
+      const listing = listings.find(
+        (l) =>
+          l.id === reservation.targetId && l.condominiumId === condominiumId,
+      );
+
+      if (action === "CANCEL") {
+        reservation.status = "CANCELLED";
+        if (listing && listing.status === "RESERVED") {
+          listing.status = "AVAILABLE";
+        }
+        return toDto(reservation);
+      }
+
+      reservation.status = "CONFIRMED";
+      if (completeListing && listing) {
+        listing.status = "CLOSED";
+      }
+      return toDto(reservation);
+    },
+
+    async listForUserInCondominium({ condominiumId, userId }) {
+      const scoped = reservations.filter(
+        (r) =>
+          r.condominiumId === condominiumId &&
+          (r.ownerId === userId || r.requesterId === userId),
+      );
+      return {
+        incoming: scoped.filter((r) => r.ownerId === userId).map(toDto),
+        outgoing: scoped.filter((r) => r.requesterId === userId).map(toDto),
+      };
+    },
+  };
+
+  return { listings, reservations, repository };
+}
+
+describe("reservations service", () => {
+  const validNow = new Date("2026-05-10T12:00:00Z");
+
+  it("blocks simultaneous duplicate reservations atomically (only 1 succeeds)", async () => {
+    const { listings, repository } = createFakeReservationsRepo();
+    const service = createReservationsService(repository, () => validNow);
+
+    const residentA = makeActor("resident-a");
+    const residentB = makeActor("resident-b");
+    const targetId = "11111111-1111-4111-8111-111111111111";
+
+    const results = await Promise.allSettled([
+      service.createReservation({
+        actor: residentA,
+        input: { targetType: "CLASSIFIED", targetId },
+      }),
+      service.createReservation({
+        actor: residentB,
+        input: { targetType: "CLASSIFIED", targetId },
+      }),
+    ]);
+
+    const fulfilled = results.filter((r) => r.status === "fulfilled");
+    const rejected = results.filter((r) => r.status === "rejected");
+
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect(listings[0]?.status).toBe("RESERVED");
+  });
+
+  it("cancelling returns listing atomically to AVAILABLE and allows subsequent reservation + confirmation", async () => {
+    const { listings, repository } = createFakeReservationsRepo();
+    const service = createReservationsService(repository, () => validNow);
+
+    const owner = makeActor("owner-1");
+    const residentA = makeActor("resident-a");
+    const residentB = makeActor("resident-b");
+    const targetId = "11111111-1111-4111-8111-111111111111";
+
+    const first = await service.createReservation({
+      actor: residentA,
+      input: { targetType: "CLASSIFIED", targetId },
+    });
+    expect(first.status).toBe("PENDING_OWNER");
+    expect(listings[0]?.status).toBe("RESERVED");
+
+    // Non-owner cannot cancel
+    await expect(
+      service.reviewReservation({
+        actor: residentA,
+        reservationId: first.id,
+        input: { action: "CANCEL" },
+      }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
+
+    // Owner cancels -> listing returns to AVAILABLE
+    const cancelled = await service.reviewReservation({
+      actor: owner,
+      reservationId: first.id,
+      input: { action: "CANCEL" },
+    });
+    expect(cancelled.status).toBe("CANCELLED");
+    expect(cancelled.targetStatus).toBe("AVAILABLE");
+
+    // Another resident can now reserve and owner can confirm + close
+    const second = await service.createReservation({
+      actor: residentB,
+      input: { targetType: "CLASSIFIED", targetId },
+    });
+    const confirmed = await service.reviewReservation({
+      actor: owner,
+      reservationId: second.id,
+      input: { action: "CONFIRM", completeListing: true },
+    });
+    expect(confirmed.status).toBe("CONFIRMED");
+    expect(confirmed.targetStatus).toBe("CLOSED");
+  });
+
+  it("blocks self-reservation, expired items, and cross-tenant targets", async () => {
+    const { repository } = createFakeReservationsRepo();
+    const service = createReservationsService(repository, () => validNow);
+
+    const owner = makeActor("owner-1", "condo-1");
+    const resident = makeActor("resident-a", "condo-1");
+    const otherCondoResident = makeActor("resident-x", "condo-2");
+
+    await expect(
+      service.createReservation({
+        actor: owner,
+        input: {
+          targetType: "CLASSIFIED",
+          targetId: "11111111-1111-4111-8111-111111111111",
+        },
+      }),
+    ).rejects.toMatchObject({
+      code: "CANNOT_RESERVE_OWN_ITEM",
+      statusCode: 400,
+    });
+
+    await expect(
+      service.createReservation({
+        actor: resident,
+        input: {
+          targetType: "CLASSIFIED",
+          targetId: "22222222-2222-4222-8222-222222222222",
+        },
+      }),
+    ).rejects.toMatchObject({ code: "ITEM_EXPIRED", statusCode: 409 });
+
+    await expect(
+      service.createReservation({
+        actor: otherCondoResident,
+        input: {
+          targetType: "CLASSIFIED",
+          targetId: "11111111-1111-4111-8111-111111111111",
+        },
+      }),
+    ).rejects.toMatchObject({ code: "TARGET_NOT_FOUND", statusCode: 404 });
+  });
+});

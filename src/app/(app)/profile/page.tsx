@@ -4,6 +4,9 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { LogoutButton } from "@/components/auth/logout-button";
+import { MyListingsSection } from "@/components/profile/my-listings-section";
+import { createClassifiedsService } from "@/modules/classifieds/service";
+import { createReservationsService } from "@/modules/reservations/service";
 import { requireApprovedMembership } from "@/shared/security/guards";
 
 export const metadata: Metadata = {
@@ -18,8 +21,16 @@ async function ProfileContent() {
     redirect("/login");
   }
 
+  const classifiedsService = createClassifiedsService();
+  const reservationsService = createReservationsService();
+
+  const [myClassifieds, reservations] = await Promise.all([
+    classifiedsService.listMyClassifieds({ actor: ctx }),
+    reservationsService.listMyReservations({ actor: ctx }),
+  ]);
+
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <div className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4">
         <div className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-teal-700 text-white">
           <UserRound className="h-6 w-6" aria-hidden="true" />
@@ -65,6 +76,12 @@ async function ProfileContent() {
           </div>
         </dl>
       </div>
+
+      <MyListingsSection
+        initialClassifieds={myClassifieds}
+        initialIncomingReservations={reservations.incoming}
+        initialOutgoingReservations={reservations.outgoing}
+      />
 
       {ctx.membership.role === "ADMIN" ? (
         <Link

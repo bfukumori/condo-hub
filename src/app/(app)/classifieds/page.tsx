@@ -1,23 +1,50 @@
-import { ShoppingBag } from "lucide-react";
 import type { Metadata } from "next";
+import { redirect } from "next/navigation";
+import { Suspense } from "react";
+import { ClassifiedsBoard } from "@/components/classifieds/classifieds-board";
+import { createClassifiedsService } from "@/modules/classifieds/service";
+import { createReservationsService } from "@/modules/reservations/service";
+import { requireApprovedMembership } from "@/shared/security/guards";
 
 export const metadata: Metadata = {
   title: "Classificados",
 };
 
+async function ClassifiedsContent() {
+  let actor: Awaited<ReturnType<typeof requireApprovedMembership>>;
+  try {
+    actor = await requireApprovedMembership();
+  } catch {
+    redirect("/login");
+  }
+
+  const classifiedsService = createClassifiedsService();
+  const reservationsService = createReservationsService();
+
+  const [initialItems, reservations] = await Promise.all([
+    classifiedsService.listActiveClassifieds({ actor }),
+    reservationsService.listMyReservations({ actor }),
+  ]);
+
+  return (
+    <ClassifiedsBoard
+      currentUserId={actor.user.id}
+      initialItems={initialItems}
+      initialOutgoingReservations={reservations.outgoing}
+    />
+  );
+}
+
 export default function ClassifiedsPage() {
   return (
-    <section className="space-y-3 rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-6 text-center">
-      <div className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-teal-100 text-teal-700">
-        <ShoppingBag className="h-6 w-6" aria-hidden="true" />
-      </div>
-      <h1 className="text-lg font-bold text-slate-900">
-        Classificados Internos
-      </h1>
-      <p className="text-sm text-slate-600">
-        Acesso liberado para moradores aprovados. O mural de venda e doação será
-        implementado na próxima etapa.
-      </p>
-    </section>
+    <Suspense
+      fallback={
+        <div className="py-10 text-center text-sm text-slate-500">
+          Carregando classificados...
+        </div>
+      }
+    >
+      <ClassifiedsContent />
+    </Suspense>
   );
 }
