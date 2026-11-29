@@ -1,36 +1,127 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# CondoHub — Plataforma Web Mobile-First (PWA) de Condomínios
 
-## Getting Started
+Aplicação Web responsiva **Mobile-First (PWA)** fullstack em **Next.js (App Router)**, multi-tenant, com **Neon PostgreSQL (Prisma 7)** e **Cloudflare R2**, para organizar demandas recorrentes de condomínios:
 
-First, run the development server:
+1. **Mural de Garagem (`/garage`):** ofertas mensais, diárias, empréstimos e pedidos de vaga com marcação visual em planta de pavimento (`<GarageFloorPlan />`).
+2. **Classificados Internos (`/classifieds`):** venda e doação entre moradores com expiração automática em 15 dias, renovação em 1 toque e compressão client-side de até 3 fotos antes do upload para o R2.
+3. **Guia de Serviços (`/services`):** ofertas profissionais e solicitações pontuais filtráveis por direção e categoria.
+4. **Reservas & Contato Seguro via WhatsApp:** reserva atômica via `$transaction` e redirecionamento `https://wa.me/55...` gerado apenas sob demanda para moradores `APPROVED` do mesmo `condominiumId` (número armazenado com `AES-256-GCM` e exibido mascarado como `(11) 9****-**89`).
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+---
+
+## Stack & Arquitetura
+
+- **Framework:** Next.js 16 (App Router, `cacheComponents: true`, `partialPrefetching: true`) + React 19 + Tailwind CSS v4.
+- **Linguagem & Qualidade:** TypeScript estrito (`strict: true`, `noUncheckedIndexedAccess: true`, zero `any`), Biome (`lint` + `format`) e Vitest.
+- **Banco de Dados:** Neon PostgreSQL com Prisma ORM 7 (`prisma/schema.prisma`, `prisma.config.ts`, `@prisma/adapter-neon`).
+- **Storage:** Cloudflare R2 via `@aws-sdk/client-s3` + `@aws-sdk/s3-request-presigner` com URLs pré-assinadas isoladas por `condominiumId`.
+
+### Estrutura de Pastas
+
+```text
+src/
+├── app/
+│   ├── (app)/              # Rotas protegidas mobile-first (/garage, /classifieds, /services, /profile, /admin)
+│   ├── api/                # Route Handlers finos (validação Zod, sessão, delegação ao service)
+│   ├── join/[slug]/        # Solicitação de vínculo ao condomínio
+│   ├── login/              # Autenticação (Google OAuth + e-mail/senha)
+│   ├── pending/            # Aguardo de aprovação pelo ADMIN
+│   └── manifest.ts         # Web App Manifest (PWA)
+├── components/             # Componentes UI por domínio
+├── modules/                # Regras de negócio, schemas Zod e repositórios filtrados por condominiumId
+│   ├── auth/
+│   ├── classifieds/
+│   ├── contacts/
+│   ├── garage/
+│   ├── memberships/
+│   ├── reservations/
+│   └── services/
+└── shared/
+    ├── db/                 # Singleton PrismaClient
+    ├── http/               # AppError e tratamento padronizado de respostas
+    ├── security/           # Sessão HttpOnly, AES-256-GCM, guardas de tenant e rate limit
+    └── storage/            # Presigned URLs e limpeza de objetos no Cloudflare R2
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+---
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Setup Local
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+### 1. Instalar dependências
 
-## Learn More
+```bash
+bun install
+```
 
-To learn more about Next.js, take a look at the following resources:
+### 2. Configurar variáveis de ambiente
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Copie `.env.example` para `.env`:
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+```bash
+cp .env.example .env
+```
 
-## Deploy on Vercel
+Gere chaves seguras para `SESSION_SECRET` (mínimo 32 caracteres) e `WHATSAPP_ENCRYPTION_KEY` (exatamente 64 caracteres hexadecimais = 32 bytes):
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+```bash
+openssl rand -hex 32
+```
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Preencha também:
+
+- `DATABASE_URL`: string de conexão do Neon PostgreSQL (`postgresql://...?sslmode=require`).
+- `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET`: credenciais OAuth (callback em `${APP_URL}/api/auth/google/callback`).
+- `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`, `R2_PUBLIC_BASE_URL`: credenciais do Cloudflare R2.
+
+### 3. Configurar CORS no bucket Cloudflare R2
+
+Para que o navegador faça upload direto via Presigned URL, adicione a seguinte regra de CORS nas configurações do bucket no Cloudflare R2:
+
+```json
+[
+  {
+    "AllowedOrigins": ["http://localhost:3000", "https://seu-dominio.com"],
+    "AllowedMethods": ["PUT", "GET", "HEAD"],
+    "AllowedHeaders": ["Content-Type"],
+    "ExposeHeaders": ["ETag"],
+    "MaxAgeSeconds": 3600
+  }
+]
+```
+
+### 4. Gerar Prisma Client, aplicar schema e rodar o Seed
+
+```bash
+bun run db:generate
+bun run db:push
+bun run db:seed
+```
+
+O seed cria o condomínio inicial **Residencial Aurora** (`slug: residencial-aurora`) e o usuário `ADMIN` configurado em `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` (padrão: `admin@residencialaurora.com.br` / `Admin@CondoHub2026`).
+
+- Convite para novos moradores: `http://localhost:3000/join/residencial-aurora`
+- Painel administrativo: `http://localhost:3000/admin`
+
+### 5. Iniciar servidor de desenvolvimento
+
+```bash
+bun run dev
+```
+
+---
+
+## Scripts Disponíveis
+
+| Script                | Descrição                                                      |
+| --------------------- | -------------------------------------------------------------- |
+| `bun run dev`         | Inicia o servidor Next.js em modo desenvolvimento              |
+| `bun run build`       | Gera o build de produção                                       |
+| `bun run start`       | Inicia o servidor de produção                                  |
+| `bun run lint`        | Executa `biome check` (lint + formatação + imports)            |
+| `bun run format`      | Formata o código com Biome                                     |
+| `bun run typecheck`   | Executa `tsc --noEmit`                                         |
+| `bun run test`        | Executa a suíte de testes unitários e de integração com Vitest |
+| `bun run db:generate` | Gera o Prisma Client em `src/generated/prisma`                 |
+| `bun run db:push`     | Sincroniza o schema Prisma com o banco Neon                    |
+| `bun run db:migrate`  | Cria e aplica migrations Prisma em desenvolvimento             |
+| `bun run db:seed`     | Executa o seed inicial (`prisma/seed.ts`)                      |
