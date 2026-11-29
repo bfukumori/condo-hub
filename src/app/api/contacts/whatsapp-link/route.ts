@@ -1,9 +1,9 @@
 import { createContactsService } from "@/modules/contacts/service";
 import { handleRouteError, jsonOk } from "@/shared/http/response";
 import { requireApprovedMembership } from "@/shared/security/guards";
-import { createRateLimiter } from "@/shared/security/rate-limit";
+import { createDistributedRateLimiter } from "@/shared/security/rate-limit";
 
-const whatsappRouteRateLimiter = createRateLimiter({
+const whatsappRouteRateLimiter = createDistributedRateLimiter({
   windowMs: 10 * 60 * 1000,
   maxRequests: 15,
 });

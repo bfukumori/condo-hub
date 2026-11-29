@@ -1,10 +1,10 @@
 import { createAuthService } from "@/modules/auth/service";
 import { AppError } from "@/shared/http/errors";
 import { handleRouteError, jsonOk } from "@/shared/http/response";
-import { createRateLimiter } from "@/shared/security/rate-limit";
+import { createDistributedRateLimiter } from "@/shared/security/rate-limit";
 import { setSessionCookie } from "@/shared/security/session";
 
-const registerLimiter = createRateLimiter({
+const registerLimiter = createDistributedRateLimiter({
   windowMs: 15 * 60 * 1000,
   maxRequests: 10,
 });
@@ -14,7 +14,7 @@ export async function POST(request: Request) {
     const clientIp =
       request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
       "unknown";
-    const limit = registerLimiter.check(`register:${clientIp}`);
+    const limit = await registerLimiter.check(`register:${clientIp}`);
     if (!limit.allowed) {
       throw new AppError(
         "RATE_LIMITED",

@@ -57,7 +57,7 @@ export function createContactsService(deps?: {
       const parsed = createWhatsappLinkInputSchema.parse(params.input);
 
       const rateKey = `wa:${params.actor.condominiumId}:${params.actor.user.id}`;
-      const limit = rateLimiter.check(rateKey, nowFn().getTime());
+      const limit = await rateLimiter.check(rateKey, nowFn().getTime());
       if (!limit.allowed) {
         throw new AppError(
           "RATE_LIMITED",
