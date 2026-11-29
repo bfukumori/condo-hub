@@ -15,7 +15,9 @@
       "!build",
       "!src/generated",
       "!public",
-      "!SPEC.md"
+      "!SPEC.md",
+      "!playwright-report",
+      "!test-results"
     ]
   },
   "formatter": {

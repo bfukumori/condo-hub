@@ -37,6 +37,10 @@ yarn-error.log*
 # prisma generated client
 /src/generated/prisma
 
+# playwright
+/playwright-report
+/test-results
+
 # vercel
 .vercel
 
