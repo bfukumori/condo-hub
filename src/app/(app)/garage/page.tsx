@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { GarageBoard } from "@/components/garage/garage-board";
+import { BoardSkeleton } from "@/components/ui/loading-skeletons";
 import { createGarageService } from "@/modules/garage/service";
 import { createReservationsService } from "@/modules/reservations/service";
 import { requireApprovedMembership } from "@/shared/security/guards";
@@ -39,13 +40,7 @@ async function GarageContent() {
 
 export default function GaragePage() {
   return (
-    <Suspense
-      fallback={
-        <div className="py-10 text-center text-sm text-slate-500">
-          Carregando mural de garagem...
-        </div>
-      }
-    >
+    <Suspense fallback={<BoardSkeleton />}>
       <GarageContent />
     </Suspense>
   );

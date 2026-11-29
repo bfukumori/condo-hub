@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { ClassifiedsBoard } from "@/components/classifieds/classifieds-board";
+import { BoardSkeleton } from "@/components/ui/loading-skeletons";
 import { createClassifiedsService } from "@/modules/classifieds/service";
 import { createReservationsService } from "@/modules/reservations/service";
 import { requireApprovedMembership } from "@/shared/security/guards";
@@ -37,13 +38,7 @@ async function ClassifiedsContent() {
 
 export default function ClassifiedsPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="py-10 text-center text-sm text-slate-500">
-          Carregando classificados...
-        </div>
-      }
-    >
+    <Suspense fallback={<BoardSkeleton />}>
       <ClassifiedsContent />
     </Suspense>
   );

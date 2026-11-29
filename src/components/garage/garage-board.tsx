@@ -1,7 +1,18 @@
 "use client";
 
-import { Car, LayoutList, Map as MapIcon, Plus } from "lucide-react";
+import {
+  Car,
+  LayoutList,
+  Map as MapIcon,
+  MessageCircle,
+  Plus,
+} from "lucide-react";
 import { useState } from "react";
+import {
+  WhatsAppContactSheet,
+  type WhatsAppContactTarget,
+} from "@/components/contacts/whatsapp-contact-sheet";
+import { ToastBanner } from "@/components/ui/toast-banner";
 import type { GarageListingType } from "@/generated/prisma/client";
 import type { GarageListingDto, GarageMapDto } from "@/modules/garage/schema";
 import type { ReservationDetailDto } from "@/modules/reservations/schema";
@@ -73,6 +84,8 @@ export function GarageBoard({
     string | null
   >(null);
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [contactTarget, setContactTarget] =
+    useState<WhatsAppContactTarget | null>(null);
   const [reservingId, setReservingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -205,25 +218,63 @@ export function GarageBoard({
             Seu anúncio • Gerencie em Perfil
           </p>
         ) : isRequest ? (
-          <p className="text-center text-xs font-medium text-slate-500">
-            Pedido de morador • Contate via WhatsApp mascarado
-          </p>
-        ) : listing.status === "AVAILABLE" ? (
           <button
             type="button"
-            disabled={reservingId === listing.id}
-            onClick={() => handleReserve(listing)}
-            className="w-full rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-teal-800 disabled:opacity-60"
+            onClick={() =>
+              setContactTarget({
+                targetType: "GARAGE",
+                targetId: listing.id,
+                title: listing.title,
+                authorFirstName: listing.author.firstName,
+                block: listing.author.block,
+                unit: listing.author.unit,
+                whatsappMasked: listing.author.whatsappMasked,
+              })
+            }
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-700"
           >
-            {reservingId === listing.id
-              ? "Reservando..."
-              : "Tenho interesse / Reservar"}
+            <MessageCircle className="h-4 w-4" aria-hidden="true" />
+            <span>Chamar no WhatsApp</span>
           </button>
         ) : (
-          <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-center text-xs font-semibold text-amber-800">
-            {isReservedByMe
-              ? "Você reservou esta vaga (aguardando anunciante)"
-              : "Vaga reservada por outro morador"}
+          <div className="space-y-2">
+            {listing.status === "AVAILABLE" ? (
+              <button
+                type="button"
+                disabled={reservingId === listing.id}
+                onClick={() => handleReserve(listing)}
+                className="w-full rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-teal-800 disabled:opacity-60"
+              >
+                {reservingId === listing.id
+                  ? "Reservando..."
+                  : "Tenho interesse / Reservar"}
+              </button>
+            ) : (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-center text-xs font-semibold text-amber-800">
+                {isReservedByMe
+                  ? "Você reservou esta vaga (aguardando anunciante)"
+                  : "Vaga reservada por outro morador"}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() =>
+                setContactTarget({
+                  targetType: "GARAGE",
+                  targetId: listing.id,
+                  title: listing.title,
+                  authorFirstName: listing.author.firstName,
+                  block: listing.author.block,
+                  unit: listing.author.unit,
+                  whatsappMasked: listing.author.whatsappMasked,
+                })
+              }
+              className="flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100"
+            >
+              <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Chamar no WhatsApp</span>
+            </button>
           </div>
         )}
       </div>
@@ -400,6 +451,20 @@ export function GarageBoard({
         onCreated={(created) => {
           setListings((prev) => [created, ...prev]);
           setFeedback(`Anúncio "${created.title}" publicado na Garagem.`);
+        }}
+      />
+
+      <WhatsAppContactSheet
+        target={contactTarget}
+        onClose={() => setContactTarget(null)}
+      />
+
+      <ToastBanner
+        kind={errorMessage ? "error" : "success"}
+        message={errorMessage ?? feedback}
+        onDismiss={() => {
+          setErrorMessage(null);
+          setFeedback(null);
         }}
       />
     </div>

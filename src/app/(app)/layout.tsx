@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { type ReactNode, Suspense } from "react";
 import { BottomNav } from "@/components/layout/bottom-nav";
 import { MobileFrame } from "@/components/layout/mobile-frame";
+import { AppGateSkeleton } from "@/components/ui/loading-skeletons";
 import { isAppError } from "@/shared/http/errors";
 import { requireApprovedMembership } from "@/shared/security/guards";
 
@@ -70,13 +71,7 @@ export default function ProtectedAppLayout({
 }) {
   return (
     <MobileFrame withBottomPadding>
-      <Suspense
-        fallback={
-          <div className="flex flex-1 items-center justify-center p-6 text-sm text-slate-500">
-            Carregando área do morador...
-          </div>
-        }
-      >
+      <Suspense fallback={<AppGateSkeleton />}>
         <ApprovedAppGate>{children}</ApprovedAppGate>
       </Suspense>
     </MobileFrame>

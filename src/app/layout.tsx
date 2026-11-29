@@ -19,6 +19,10 @@ export const metadata: Metadata = {
   },
   description:
     "Plataforma mobile-first para garagem, classificados e serviços do seu condomínio.",
+  icons: {
+    icon: "/icons/icon-192.svg",
+    apple: "/icons/icon-192.svg",
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",

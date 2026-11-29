@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { AdminDashboardTabs } from "@/components/admin/admin-dashboard-tabs";
+import { AdminSkeleton } from "@/components/ui/loading-skeletons";
 import { createGarageService } from "@/modules/garage/service";
 import { createMembershipsService } from "@/modules/memberships/service";
 import { isAppError } from "@/shared/http/errors";
@@ -46,13 +47,7 @@ async function AdminPanelContent() {
 
 export default function AdminPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="py-10 text-center text-sm text-slate-500">
-          Carregando painel administrativo...
-        </div>
-      }
-    >
+    <Suspense fallback={<AdminSkeleton />}>
       <AdminPanelContent />
     </Suspense>
   );

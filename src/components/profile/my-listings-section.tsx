@@ -2,10 +2,14 @@
 
 import { Check, CheckCircle2, RefreshCw, X } from "lucide-react";
 import { useState } from "react";
-import type { ListingStatus } from "@/generated/prisma/client";
+import type {
+  ListingStatus,
+  ServicePostStatus,
+} from "@/generated/prisma/client";
 import type { ClassifiedItemDto } from "@/modules/classifieds/schema";
 import type { GarageListingDto } from "@/modules/garage/schema";
 import type { ReservationDetailDto } from "@/modules/reservations/schema";
+import type { ServicePostDto } from "@/modules/services/schema";
 
 function formatPriceBrl(priceCents: number): string {
   return (priceCents / 100).toLocaleString("pt-BR", {
@@ -23,11 +27,13 @@ const STATUS_LABELS: Record<ListingStatus, string> = {
 export function MyListingsSection({
   initialClassifieds,
   initialGarageListings,
+  initialServicePosts,
   initialIncomingReservations,
   initialOutgoingReservations,
 }: {
   initialClassifieds: ClassifiedItemDto[];
   initialGarageListings: GarageListingDto[];
+  initialServicePosts: ServicePostDto[];
   initialIncomingReservations: ReservationDetailDto[];
   initialOutgoingReservations: ReservationDetailDto[];
 }) {
@@ -36,6 +42,8 @@ export function MyListingsSection({
   const [myGarageListings, setMyGarageListings] = useState<GarageListingDto[]>(
     initialGarageListings,
   );
+  const [myServicePosts, setMyServicePosts] =
+    useState<ServicePostDto[]>(initialServicePosts);
   const [incoming, setIncoming] = useState<ReservationDetailDto[]>(
     initialIncomingReservations,
   );
@@ -133,6 +141,43 @@ export function MyListingsSection({
       );
     } catch {
       setErrorMessage("Erro de conexão ao atualizar vaga.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleServiceStatusChange(
+    postId: string,
+    status: ServicePostStatus,
+  ) {
+    setBusyId(postId);
+    setErrorMessage(null);
+
+    try {
+      const response = await fetch(`/api/services/${postId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status }),
+      });
+
+      const body = (await response.json().catch(() => ({}))) as {
+        post?: ServicePostDto;
+        error?: { message?: string };
+      };
+
+      if (!response.ok || !body.post) {
+        setErrorMessage(
+          body.error?.message ?? "Não foi possível atualizar o serviço.",
+        );
+        return;
+      }
+
+      const updated = body.post;
+      setMyServicePosts((prev) =>
+        prev.map((item) => (item.id === updated.id ? updated : item)),
+      );
+    } catch {
+      setErrorMessage("Erro de conexão ao atualizar serviço.");
     } finally {
       setBusyId(null);
     }
@@ -440,6 +485,65 @@ export function MyListingsSection({
                       </button>
                     </div>
                   ) : null}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+
+      <section className="space-y-2.5">
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+          Meus Serviços ({myServicePosts.length})
+        </h2>
+
+        {myServicePosts.length === 0 ? (
+          <p className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-4 text-center text-xs text-slate-500">
+            Você ainda não publicou no Guia de Serviços.
+          </p>
+        ) : (
+          <ul className="space-y-2.5">
+            {myServicePosts.map((post) => {
+              const isBusy = busyId === post.id;
+              const isActive = post.status === "ACTIVE";
+              return (
+                <li
+                  key={post.id}
+                  className="space-y-2.5 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xs"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-bold text-slate-900">
+                        {post.title}
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        {post.direction === "OFFER" ? "Oferta" : "Solicitação"}
+                      </p>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                        isActive
+                          ? "bg-teal-50 text-teal-800"
+                          : "bg-slate-100 text-slate-600"
+                      }`}
+                    >
+                      {isActive ? "Ativo" : "Encerrado"}
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() =>
+                      handleServiceStatusChange(
+                        post.id,
+                        isActive ? "CLOSED" : "ACTIVE",
+                      )
+                    }
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    {isActive ? "Encerrar publicação" : "Reativar publicação"}
+                  </button>
                 </li>
               );
             })}

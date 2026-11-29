@@ -4,12 +4,18 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock3,
+  MessageCircle,
   Plus,
   Search,
   ShoppingBag,
 } from "lucide-react";
 import Image from "next/image";
 import { useState } from "react";
+import {
+  WhatsAppContactSheet,
+  type WhatsAppContactTarget,
+} from "@/components/contacts/whatsapp-contact-sheet";
+import { ToastBanner } from "@/components/ui/toast-banner";
 import type { ClassifiedItemDto } from "@/modules/classifieds/schema";
 import type { ReservationDetailDto } from "@/modules/reservations/schema";
 import { CreateClassifiedDialog } from "./create-classified-dialog";
@@ -96,6 +102,8 @@ export function ClassifiedsBoard({
   const [kindFilter, setKindFilter] = useState<KindFilter>("ALL");
   const [search, setSearch] = useState("");
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [contactTarget, setContactTarget] =
+    useState<WhatsAppContactTarget | null>(null);
   const [reservingId, setReservingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -331,22 +339,48 @@ export function ClassifiedsBoard({
                   <p className="text-center text-xs font-medium text-slate-500">
                     Seu anúncio • Gerencie em Perfil
                   </p>
-                ) : item.status === "AVAILABLE" ? (
-                  <button
-                    type="button"
-                    disabled={reservingId === item.id}
-                    onClick={() => handleReserve(item)}
-                    className="w-full rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-teal-800 disabled:opacity-60"
-                  >
-                    {reservingId === item.id
-                      ? "Reservando..."
-                      : "Tenho interesse / Reservar"}
-                  </button>
                 ) : (
-                  <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-center text-xs font-semibold text-amber-800">
-                    {isReservedByMe
-                      ? "Você reservou este item (aguardando anunciante)"
-                      : "Item reservado por outro morador"}
+                  <div className="space-y-2">
+                    {item.status === "AVAILABLE" ? (
+                      <button
+                        type="button"
+                        disabled={reservingId === item.id}
+                        onClick={() => handleReserve(item)}
+                        className="w-full rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-teal-800 disabled:opacity-60"
+                      >
+                        {reservingId === item.id
+                          ? "Reservando..."
+                          : "Tenho interesse / Reservar"}
+                      </button>
+                    ) : (
+                      <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-center text-xs font-semibold text-amber-800">
+                        {isReservedByMe
+                          ? "Você reservou este item (aguardando anunciante)"
+                          : "Item reservado por outro morador"}
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setContactTarget({
+                          targetType: "CLASSIFIED",
+                          targetId: item.id,
+                          title: item.title,
+                          authorFirstName: item.author.firstName,
+                          block: item.author.block,
+                          unit: item.author.unit,
+                          whatsappMasked: item.author.whatsappMasked,
+                        })
+                      }
+                      className="flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100"
+                    >
+                      <MessageCircle
+                        className="h-3.5 w-3.5"
+                        aria-hidden="true"
+                      />
+                      <span>Chamar no WhatsApp</span>
+                    </button>
                   </div>
                 )}
               </li>
@@ -361,6 +395,20 @@ export function ClassifiedsBoard({
         onCreated={(created) => {
           setItems((prev) => [created, ...prev]);
           setFeedback(`Anúncio "${created.title}" publicado por 15 dias.`);
+        }}
+      />
+
+      <WhatsAppContactSheet
+        target={contactTarget}
+        onClose={() => setContactTarget(null)}
+      />
+
+      <ToastBanner
+        kind={errorMessage ? "error" : "success"}
+        message={errorMessage ?? feedback}
+        onDismiss={() => {
+          setErrorMessage(null);
+          setFeedback(null);
         }}
       />
     </div>

@@ -5,9 +5,11 @@ import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { LogoutButton } from "@/components/auth/logout-button";
 import { MyListingsSection } from "@/components/profile/my-listings-section";
+import { ProfileSkeleton } from "@/components/ui/loading-skeletons";
 import { createClassifiedsService } from "@/modules/classifieds/service";
 import { createGarageService } from "@/modules/garage/service";
 import { createReservationsService } from "@/modules/reservations/service";
+import { createServicesService } from "@/modules/services/service";
 import { requireApprovedMembership } from "@/shared/security/guards";
 
 export const metadata: Metadata = {
@@ -24,13 +26,16 @@ async function ProfileContent() {
 
   const classifiedsService = createClassifiedsService();
   const garageService = createGarageService();
+  const servicesService = createServicesService();
   const reservationsService = createReservationsService();
 
-  const [myClassifieds, myGarageListings, reservations] = await Promise.all([
-    classifiedsService.listMyClassifieds({ actor: ctx }),
-    garageService.listMyListings({ actor: ctx }),
-    reservationsService.listMyReservations({ actor: ctx }),
-  ]);
+  const [myClassifieds, myGarageListings, myServicePosts, reservations] =
+    await Promise.all([
+      classifiedsService.listMyClassifieds({ actor: ctx }),
+      garageService.listMyListings({ actor: ctx }),
+      servicesService.listMyPosts({ actor: ctx }),
+      reservationsService.listMyReservations({ actor: ctx }),
+    ]);
 
   return (
     <div className="space-y-6">
@@ -83,6 +88,7 @@ async function ProfileContent() {
       <MyListingsSection
         initialClassifieds={myClassifieds}
         initialGarageListings={myGarageListings}
+        initialServicePosts={myServicePosts}
         initialIncomingReservations={reservations.incoming}
         initialOutgoingReservations={reservations.outgoing}
       />
@@ -104,13 +110,7 @@ async function ProfileContent() {
 
 export default function ProfilePage() {
   return (
-    <Suspense
-      fallback={
-        <div className="py-10 text-center text-sm text-slate-500">
-          Carregando perfil...
-        </div>
-      }
-    >
+    <Suspense fallback={<ProfileSkeleton />}>
       <ProfileContent />
     </Suspense>
   );
