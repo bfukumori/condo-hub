@@ -4,13 +4,17 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { LogoutButton } from "@/components/auth/logout-button";
+import { CondominiumSwitcher } from "@/components/profile/condominium-switcher";
 import { MyListingsSection } from "@/components/profile/my-listings-section";
 import { ProfileSkeleton } from "@/components/ui/loading-skeletons";
 import { createClassifiedsService } from "@/modules/classifieds/service";
 import { createGarageService } from "@/modules/garage/service";
 import { createReservationsService } from "@/modules/reservations/service";
 import { createServicesService } from "@/modules/services/service";
-import { requireApprovedMembership } from "@/shared/security/guards";
+import {
+  requireApprovedMembership,
+  requireAuthenticatedUser,
+} from "@/shared/security/guards";
 
 export const metadata: Metadata = {
   title: "Perfil",
@@ -18,11 +22,19 @@ export const metadata: Metadata = {
 
 async function ProfileContent() {
   let ctx: Awaited<ReturnType<typeof requireApprovedMembership>>;
+  let auth: Awaited<ReturnType<typeof requireAuthenticatedUser>>;
   try {
-    ctx = await requireApprovedMembership();
+    [ctx, auth] = await Promise.all([
+      requireApprovedMembership(),
+      requireAuthenticatedUser(),
+    ]);
   } catch {
     redirect("/login");
   }
+
+  const approvedMemberships = auth.memberships.filter(
+    (m) => m.status === "APPROVED",
+  );
 
   const classifiedsService = createClassifiedsService();
   const garageService = createGarageService();
@@ -84,6 +96,11 @@ async function ProfileContent() {
           </div>
         </dl>
       </div>
+
+      <CondominiumSwitcher
+        activeCondominiumId={ctx.condominiumId}
+        approvedMemberships={approvedMemberships}
+      />
 
       <MyListingsSection
         initialClassifieds={myClassifieds}

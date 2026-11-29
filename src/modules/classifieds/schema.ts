@@ -54,7 +54,29 @@ export const listClassifiedsQuerySchema = z.object({
   search: z.string().trim().max(100).optional(),
 });
 
+export const updateClassifiedInputSchema = z.object({
+  title: z
+    .string()
+    .trim()
+    .min(3, "Informe um título com pelo menos 3 caracteres.")
+    .max(120, "Título muito longo (máximo 120 caracteres).")
+    .optional(),
+  description: z
+    .string()
+    .trim()
+    .min(5, "Descreva o item com pelo menos 5 caracteres.")
+    .max(1500, "Descrição muito longa (máximo 1500 caracteres).")
+    .optional(),
+  condition: z.enum(["NEW", "USED"]).optional(),
+  priceCents: z
+    .number()
+    .int("O preço deve ser um número inteiro em centavos.")
+    .nonnegative("O preço não pode ser negativo.")
+    .optional(),
+});
+
 export type CreateClassifiedInput = z.infer<typeof createClassifiedInputSchema>;
+export type UpdateClassifiedInput = z.infer<typeof updateClassifiedInputSchema>;
 export type ListClassifiedsQuery = z.infer<typeof listClassifiedsQuerySchema>;
 
 export interface ClassifiedAuthorDto {

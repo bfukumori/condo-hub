@@ -9,6 +9,7 @@ import {
   type ClassifiedItemDto,
   createClassifiedInputSchema,
   listClassifiedsQuerySchema,
+  updateClassifiedInputSchema,
 } from "./schema";
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
@@ -172,6 +173,80 @@ export function createClassifiedsService(
       }
 
       return closed;
+    },
+
+    async updateClassified(params: {
+      actor: ApprovedMembershipContext;
+      id: string;
+      input: unknown;
+    }): Promise<ClassifiedItemDto> {
+      const parsed = updateClassifiedInputSchema.parse(params.input);
+      const now = nowFn();
+      const repository = getRepo();
+
+      const existing = await repository.findByIdInCondominium({
+        id: params.id,
+        condominiumId: params.actor.condominiumId,
+        now,
+      });
+
+      if (!existing) {
+        throw new AppError(
+          "CLASSIFIED_NOT_FOUND",
+          404,
+          "Anúncio não encontrado.",
+        );
+      }
+
+      if (existing.authorId !== params.actor.user.id) {
+        throw new AppError(
+          "FORBIDDEN",
+          403,
+          "Apenas o autor pode editar este anúncio.",
+        );
+      }
+
+      if (
+        existing.kind === "SALE" &&
+        parsed.priceCents !== undefined &&
+        parsed.priceCents <= 0
+      ) {
+        throw new AppError(
+          "VALIDATION_ERROR",
+          400,
+          "Itens à venda precisam ter preço maior que zero.",
+        );
+      }
+
+      if (
+        existing.kind === "DONATION" &&
+        parsed.priceCents !== undefined &&
+        parsed.priceCents !== 0
+      ) {
+        throw new AppError(
+          "VALIDATION_ERROR",
+          400,
+          "Doações devem ter preço igual a zero.",
+        );
+      }
+
+      const updated = await repository.updateByAuthorInCondominium({
+        id: params.id,
+        condominiumId: params.actor.condominiumId,
+        authorId: params.actor.user.id,
+        data: parsed,
+        now,
+      });
+
+      if (!updated) {
+        throw new AppError(
+          "CLASSIFIED_NOT_FOUND",
+          404,
+          "Anúncio não encontrado.",
+        );
+      }
+
+      return updated;
     },
   };
 }

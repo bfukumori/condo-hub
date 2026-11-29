@@ -3,6 +3,7 @@ import type {
   ApprovedMembershipContext,
   CondominiumAdminContext,
 } from "@/shared/security/guards";
+import { deleteR2ObjectByPublicUrl } from "@/shared/storage/r2";
 import { createGarageRepository, type GarageRepository } from "./repository";
 import {
   createGarageListingInputSchema,
@@ -10,6 +11,7 @@ import {
   type GarageListingDto,
   type GarageMapDto,
   listGarageListingsQuerySchema,
+  updateGarageListingInputSchema,
   updateGarageListingStatusSchema,
 } from "./schema";
 
@@ -39,7 +41,20 @@ export function createGarageService(repo?: GarageRepository) {
       actor: CondominiumAdminContext;
       mapId: string;
     }): Promise<void> {
-      const deleted = await getRepo().deleteMapInCondominium({
+      const repository = getRepo();
+      const existing = await repository.findMapByIdInCondominium({
+        mapId: params.mapId,
+        condominiumId: params.actor.condominiumId,
+      });
+      if (!existing) {
+        throw new AppError(
+          "GARAGE_MAP_NOT_FOUND",
+          404,
+          "Planta de garagem não encontrada neste condomínio.",
+        );
+      }
+
+      const deleted = await repository.deleteMapInCondominium({
         mapId: params.mapId,
         condominiumId: params.actor.condominiumId,
       });
@@ -50,6 +65,11 @@ export function createGarageService(repo?: GarageRepository) {
           "Planta de garagem não encontrada neste condomínio.",
         );
       }
+
+      await deleteR2ObjectByPublicUrl({
+        publicUrl: existing.imageUrl,
+        condominiumId: params.actor.condominiumId,
+      }).catch(() => false);
     },
 
     async createListing(params: {
@@ -147,6 +167,77 @@ export function createGarageService(repo?: GarageRepository) {
           status: parsed.status,
         },
       );
+
+      if (!updated) {
+        throw new AppError(
+          "GARAGE_LISTING_NOT_FOUND",
+          404,
+          "Anúncio de vaga não encontrado.",
+        );
+      }
+
+      return updated;
+    },
+
+    async updateListing(params: {
+      actor: ApprovedMembershipContext;
+      id: string;
+      input: unknown;
+    }): Promise<GarageListingDto> {
+      const parsed = updateGarageListingInputSchema.parse(params.input);
+      const repository = getRepo();
+
+      const existing = await repository.findListingByIdInCondominium({
+        id: params.id,
+        condominiumId: params.actor.condominiumId,
+      });
+      if (!existing) {
+        throw new AppError(
+          "GARAGE_LISTING_NOT_FOUND",
+          404,
+          "Anúncio de vaga não encontrado.",
+        );
+      }
+
+      if (existing.authorId !== params.actor.user.id) {
+        throw new AppError(
+          "FORBIDDEN",
+          403,
+          "Apenas o autor pode editar este anúncio.",
+        );
+      }
+
+      if (
+        (existing.type === "MONTHLY" || existing.type === "DAILY") &&
+        parsed.priceCents !== undefined &&
+        (parsed.priceCents === null || parsed.priceCents <= 0)
+      ) {
+        throw new AppError(
+          "VALIDATION_ERROR",
+          400,
+          "Aluguel mensal ou diário exige valor maior que zero.",
+        );
+      }
+
+      if (
+        existing.type === "LOAN" &&
+        parsed.priceCents !== undefined &&
+        parsed.priceCents !== null &&
+        parsed.priceCents !== 0
+      ) {
+        throw new AppError(
+          "VALIDATION_ERROR",
+          400,
+          "Empréstimo gratuito não deve possuir valor cobrado.",
+        );
+      }
+
+      const updated = await repository.updateListingByAuthorInCondominium({
+        id: params.id,
+        condominiumId: params.actor.condominiumId,
+        authorId: params.actor.user.id,
+        data: parsed,
+      });
 
       if (!updated) {
         throw new AppError(

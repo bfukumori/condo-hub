@@ -133,6 +133,27 @@ function createFakeServicesRepo() {
       found.status = status;
       return toDto(found);
     },
+    async updatePostByAuthorInCondominium({
+      id,
+      condominiumId,
+      authorId,
+      data,
+    }) {
+      const found = posts.find(
+        (p) =>
+          p.id === id &&
+          p.condominiumId === condominiumId &&
+          p.authorId === authorId,
+      );
+      if (!found) return null;
+      if (data.category !== undefined) found.category = data.category;
+      if (data.title !== undefined) found.title = data.title;
+      if (data.description !== undefined) found.description = data.description;
+      if (data.availability !== undefined)
+        found.availability = data.availability;
+      if (data.status !== undefined) found.status = data.status;
+      return toDto(found);
+    },
   };
 
   return { posts, repository };

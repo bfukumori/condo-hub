@@ -47,6 +47,29 @@ export const updateServicePostStatusSchema = z.object({
   status: z.enum(["ACTIVE", "CLOSED"]),
 });
 
+export const updateServicePostInputSchema = z.object({
+  category: z.enum(SERVICE_CATEGORIES).optional(),
+  title: z
+    .string()
+    .trim()
+    .min(3, "Informe um título com pelo menos 3 caracteres.")
+    .max(120, "Título muito longo.")
+    .optional(),
+  description: z
+    .string()
+    .trim()
+    .min(5, "Descreva o serviço com pelo menos 5 caracteres.")
+    .max(1500, "Descrição muito longa.")
+    .optional(),
+  availability: z
+    .string()
+    .trim()
+    .max(120, "Texto de disponibilidade muito longo.")
+    .nullable()
+    .optional(),
+  status: z.enum(["ACTIVE", "CLOSED"]).optional(),
+});
+
 export type CreateServicePostInput = z.infer<
   typeof createServicePostInputSchema
 >;

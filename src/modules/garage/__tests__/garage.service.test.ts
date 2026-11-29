@@ -168,6 +168,27 @@ function createFakeGarageRepo() {
       found.status = status;
       return toListingDto(found);
     },
+    async updateListingByAuthorInCondominium({
+      id,
+      condominiumId,
+      authorId,
+      data,
+    }) {
+      const found = listings.find(
+        (l) =>
+          l.id === id &&
+          l.condominiumId === condominiumId &&
+          l.authorId === authorId,
+      );
+      if (!found) return null;
+      if (data.title !== undefined) found.title = data.title;
+      if (data.priceCents !== undefined) found.priceCents = data.priceCents;
+      if (data.availabilityText !== undefined)
+        found.availabilityText = data.availabilityText;
+      if (data.notes !== undefined) found.notes = data.notes;
+      if (data.status !== undefined) found.status = data.status;
+      return toListingDto(found);
+    },
   };
 
   return { maps, listings, repository };

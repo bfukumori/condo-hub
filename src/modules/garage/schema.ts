@@ -97,6 +97,34 @@ export const updateGarageListingStatusSchema = z.object({
   status: z.enum(["AVAILABLE", "RESERVED", "CLOSED"]),
 });
 
+export const updateGarageListingInputSchema = z.object({
+  title: z
+    .string()
+    .trim()
+    .min(3, "Informe um título com pelo menos 3 caracteres.")
+    .max(120, "Título muito longo.")
+    .optional(),
+  priceCents: z
+    .number()
+    .int("O valor deve ser inteiro em centavos.")
+    .nonnegative("O valor não pode ser negativo.")
+    .nullable()
+    .optional(),
+  availabilityText: z
+    .string()
+    .trim()
+    .min(2, "Informe a disponibilidade da vaga.")
+    .max(120, "Texto de disponibilidade muito longo.")
+    .optional(),
+  notes: z
+    .string()
+    .trim()
+    .max(1000, "Observações muito longas.")
+    .nullable()
+    .optional(),
+  status: z.enum(["AVAILABLE", "RESERVED", "CLOSED"]).optional(),
+});
+
 export const listGarageListingsQuerySchema = z.object({
   type: z.enum(["MONTHLY", "DAILY", "LOAN", "REQUEST"]).optional(),
   mapId: z.uuid("Identificador da planta inválido.").optional(),

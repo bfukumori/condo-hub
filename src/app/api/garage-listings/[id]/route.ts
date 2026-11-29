@@ -12,7 +12,7 @@ export async function PATCH(
     const body: unknown = await request.json();
 
     const service = createGarageService();
-    const listing = await service.updateListingStatus({
+    const listing = await service.updateListing({
       actor,
       id,
       input: body,

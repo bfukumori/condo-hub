@@ -153,6 +153,26 @@ function createFakeClassifiedsRepo() {
       found.status = "CLOSED";
       return toDto(found, now);
     },
+    async updateByAuthorInCondominium({
+      id,
+      condominiumId,
+      authorId,
+      data,
+      now,
+    }) {
+      const found = items.find(
+        (item) =>
+          item.id === id &&
+          item.condominiumId === condominiumId &&
+          item.authorId === authorId,
+      );
+      if (!found) return null;
+      if (data.title !== undefined) found.title = data.title;
+      if (data.description !== undefined) found.description = data.description;
+      if (data.condition !== undefined) found.condition = data.condition;
+      if (data.priceCents !== undefined) found.priceCents = data.priceCents;
+      return toDto(found, now);
+    },
   };
 
   return { items, repository };

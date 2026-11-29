@@ -8,6 +8,7 @@ import {
   createServicePostInputSchema,
   listServicePostsQuerySchema,
   type ServicePostDto,
+  updateServicePostInputSchema,
   updateServicePostStatusSchema,
 } from "./schema";
 
@@ -94,6 +95,53 @@ export function createServicesService(repo?: ServicesRepository) {
         condominiumId: params.actor.condominiumId,
         authorId: params.actor.user.id,
         status: parsed.status,
+      });
+
+      if (!updated) {
+        throw new AppError(
+          "SERVICE_POST_NOT_FOUND",
+          404,
+          "Publicação de serviço não encontrada.",
+        );
+      }
+
+      return updated;
+    },
+
+    async updatePost(params: {
+      actor: ApprovedMembershipContext;
+      id: string;
+      input: unknown;
+    }): Promise<ServicePostDto> {
+      const parsed = updateServicePostInputSchema.parse(params.input);
+      const repository = getRepo();
+
+      const existing = await repository.findByIdInCondominium({
+        id: params.id,
+        condominiumId: params.actor.condominiumId,
+      });
+
+      if (!existing) {
+        throw new AppError(
+          "SERVICE_POST_NOT_FOUND",
+          404,
+          "Publicação de serviço não encontrada.",
+        );
+      }
+
+      if (existing.authorId !== params.actor.user.id) {
+        throw new AppError(
+          "FORBIDDEN",
+          403,
+          "Apenas o autor pode editar este serviço.",
+        );
+      }
+
+      const updated = await repository.updatePostByAuthorInCondominium({
+        id: params.id,
+        condominiumId: params.actor.condominiumId,
+        authorId: params.actor.user.id,
+        data: parsed,
       });
 
       if (!updated) {

@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { ZodError } from "zod";
-import { createPresignedUploadUrl } from "../r2";
+import {
+  createPresignedUploadUrl,
+  deleteR2ObjectByPublicUrl,
+  extractTenantObjectKey,
+} from "../r2";
 
 const TEST_R2_CONFIG = {
   R2_ACCOUNT_ID: "acc123",
@@ -64,5 +68,54 @@ describe("Cloudflare R2 presigned uploads", () => {
         { config: TEST_R2_CONFIG },
       ),
     ).rejects.toThrow(ZodError);
+  });
+
+  it("extracts tenant-scoped keys and blocks cross-tenant deletion", async () => {
+    const validUrl = `https://cdn.condohub.test/condominiums/${CONDO_ID}/garage-map/map-1.webp`;
+    const otherCondoUrl =
+      "https://cdn.condohub.test/condominiums/99999999-9999-4999-8999-999999999999/garage-map/map-1.webp";
+
+    expect(
+      extractTenantObjectKey({
+        publicUrl: validUrl,
+        publicBaseUrl: TEST_R2_CONFIG.R2_PUBLIC_BASE_URL,
+        condominiumId: CONDO_ID,
+      }),
+    ).toBe(`condominiums/${CONDO_ID}/garage-map/map-1.webp`);
+
+    expect(
+      extractTenantObjectKey({
+        publicUrl: otherCondoUrl,
+        publicBaseUrl: TEST_R2_CONFIG.R2_PUBLIC_BASE_URL,
+        condominiumId: CONDO_ID,
+      }),
+    ).toBeNull();
+
+    const deletedKeys: string[] = [];
+    const deleted = await deleteR2ObjectByPublicUrl(
+      { publicUrl: validUrl, condominiumId: CONDO_ID },
+      {
+        config: TEST_R2_CONFIG,
+        deleteFn: async (cmd) => {
+          if (cmd.input.Key) deletedKeys.push(cmd.input.Key);
+        },
+      },
+    );
+    expect(deleted).toBe(true);
+    expect(deletedKeys).toEqual([
+      `condominiums/${CONDO_ID}/garage-map/map-1.webp`,
+    ]);
+
+    const blocked = await deleteR2ObjectByPublicUrl(
+      { publicUrl: otherCondoUrl, condominiumId: CONDO_ID },
+      {
+        config: TEST_R2_CONFIG,
+        deleteFn: async (cmd) => {
+          if (cmd.input.Key) deletedKeys.push(cmd.input.Key);
+        },
+      },
+    );
+    expect(blocked).toBe(false);
+    expect(deletedKeys).toHaveLength(1);
   });
 });

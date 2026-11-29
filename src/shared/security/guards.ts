@@ -4,6 +4,10 @@ import type {
 } from "@/generated/prisma/client";
 import { getPrismaClient } from "@/shared/db/prisma";
 import { AppError } from "@/shared/http/errors";
+import {
+  type BrandConfig,
+  parseBrandConfig,
+} from "@/shared/theme/brand-config";
 import { getSessionFromCookies, type SessionPayload } from "./session";
 
 export interface SafeUser {
@@ -19,6 +23,7 @@ export interface SafeMembership {
   condominiumId: string;
   condominiumName: string;
   condominiumSlug: string;
+  brandConfig?: BrandConfig;
   block: string;
   unit: string;
   role: MembershipRole;
@@ -73,6 +78,7 @@ export function createPrismaSecurityLoader(): SecurityLoader {
                 select: {
                   name: true,
                   slug: true,
+                  brandConfig: true,
                 },
               },
             },
@@ -97,6 +103,7 @@ export function createPrismaSecurityLoader(): SecurityLoader {
           condominiumId: m.condominiumId,
           condominiumName: m.condominium.name,
           condominiumSlug: m.condominium.slug,
+          brandConfig: parseBrandConfig(m.condominium.brandConfig),
           block: m.block,
           unit: m.unit,
           role: m.role,

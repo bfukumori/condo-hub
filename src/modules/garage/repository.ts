@@ -52,6 +52,18 @@ export interface GarageRepository {
     authorId: string;
     status: ListingStatus;
   }): Promise<GarageListingDto | null>;
+  updateListingByAuthorInCondominium(params: {
+    id: string;
+    condominiumId: string;
+    authorId: string;
+    data: {
+      title?: string;
+      priceCents?: number | null;
+      availabilityText?: string;
+      notes?: string | null;
+      status?: ListingStatus;
+    };
+  }): Promise<GarageListingDto | null>;
 }
 
 interface RawGarageListingRow {
@@ -314,6 +326,39 @@ export function createGarageRepository(db?: PrismaClient): GarageRepository {
           authorId,
         },
         data: { status },
+      });
+
+      if (updated.count === 0) {
+        return null;
+      }
+
+      const refreshed = await prisma.garageListing.findFirst({
+        where: { id, condominiumId },
+        include: listingInclude,
+      });
+      if (!refreshed) {
+        return null;
+      }
+
+      const authors = await loadAuthorsMap(prisma, condominiumId, [
+        refreshed.authorId,
+      ]);
+      return mapListingDto(refreshed, authors);
+    },
+
+    async updateListingByAuthorInCondominium({
+      id,
+      condominiumId,
+      authorId,
+      data,
+    }) {
+      const updated = await prisma.garageListing.updateMany({
+        where: {
+          id,
+          condominiumId,
+          authorId,
+        },
+        data,
       });
 
       if (updated.count === 0) {

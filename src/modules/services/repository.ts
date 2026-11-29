@@ -37,6 +37,18 @@ export interface ServicesRepository {
     authorId: string;
     status: ServicePostStatus;
   }): Promise<ServicePostDto | null>;
+  updatePostByAuthorInCondominium(params: {
+    id: string;
+    condominiumId: string;
+    authorId: string;
+    data: {
+      category?: ServiceCategory;
+      title?: string;
+      description?: string;
+      availability?: string | null;
+      status?: ServicePostStatus;
+    };
+  }): Promise<ServicePostDto | null>;
 }
 
 interface RawServicePostRow {
@@ -226,6 +238,38 @@ export function createServicesRepository(
           authorId,
         },
         data: { status },
+      });
+
+      if (updated.count === 0) {
+        return null;
+      }
+
+      const refreshed = await prisma.servicePost.findFirst({
+        where: { id, condominiumId },
+      });
+      if (!refreshed) {
+        return null;
+      }
+
+      const authors = await loadAuthorsMap(prisma, condominiumId, [
+        refreshed.authorId,
+      ]);
+      return mapServicePostDto(refreshed, authors);
+    },
+
+    async updatePostByAuthorInCondominium({
+      id,
+      condominiumId,
+      authorId,
+      data,
+    }) {
+      const updated = await prisma.servicePost.updateMany({
+        where: {
+          id,
+          condominiumId,
+          authorId,
+        },
+        data,
       });
 
       if (updated.count === 0) {

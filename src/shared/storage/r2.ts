@@ -1,5 +1,9 @@
 import crypto from "node:crypto";
-import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import {
+  DeleteObjectCommand,
+  PutObjectCommand,
+  S3Client,
+} from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { z } from "zod";
 import { getR2Env, type R2Env } from "@/env";
@@ -64,6 +68,10 @@ export type SignPutObjectFn = (
   expiresInSeconds: number,
 ) => Promise<string>;
 
+export type SendDeleteObjectFn = (
+  command: DeleteObjectCommand,
+) => Promise<void>;
+
 function createR2Client(config: R2Env): S3Client {
   return new S3Client({
     region: "auto",
@@ -116,4 +124,71 @@ export async function createPresignedUploadUrl(
       "Content-Type": input.contentType,
     },
   };
+}
+
+/**
+ * Extracts a tenant-scoped R2 object key from a public URL.
+ * Returns null if the URL does not belong to R2_PUBLIC_BASE_URL or the tenant prefix.
+ */
+export function extractTenantObjectKey(params: {
+  publicUrl: string;
+  publicBaseUrl: string;
+  condominiumId: string;
+}): string | null {
+  const normalizedBase = params.publicBaseUrl.replace(/\/+$/, "");
+  const expectedPrefix = `${normalizedBase}/condominiums/${params.condominiumId}/`;
+
+  if (!params.publicUrl.startsWith(expectedPrefix)) {
+    return null;
+  }
+
+  const key = params.publicUrl.slice(normalizedBase.length + 1);
+  if (!key.startsWith(`condominiums/${params.condominiumId}/`)) {
+    return null;
+  }
+
+  return key;
+}
+
+export async function deleteR2ObjectByPublicUrl(
+  params: {
+    publicUrl: string;
+    condominiumId: string;
+  },
+  deps?: {
+    config?: R2Env;
+    deleteFn?: SendDeleteObjectFn;
+  },
+): Promise<boolean> {
+  let config: R2Env;
+  try {
+    config = deps?.config ?? getR2Env();
+  } catch {
+    return false;
+  }
+
+  const objectKey = extractTenantObjectKey({
+    publicUrl: params.publicUrl,
+    publicBaseUrl: config.R2_PUBLIC_BASE_URL,
+    condominiumId: params.condominiumId,
+  });
+
+  if (!objectKey) {
+    return false;
+  }
+
+  const command = new DeleteObjectCommand({
+    Bucket: config.R2_BUCKET_NAME,
+    Key: objectKey,
+  });
+
+  const deleteFn: SendDeleteObjectFn =
+    deps?.deleteFn ??
+    (async (cmd) => {
+      const client = createR2Client(config);
+      await client.send(cmd);
+    });
+
+  await deleteFn(command);
+  return true;
 }

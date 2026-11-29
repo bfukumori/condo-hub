@@ -1,12 +1,13 @@
 import { Building2, Shield } from "lucide-react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { type ReactNode, Suspense } from "react";
+import { type CSSProperties, type ReactNode, Suspense } from "react";
 import { BottomNav } from "@/components/layout/bottom-nav";
 import { MobileFrame } from "@/components/layout/mobile-frame";
 import { AppGateSkeleton } from "@/components/ui/loading-skeletons";
 import { isAppError } from "@/shared/http/errors";
 import { requireApprovedMembership } from "@/shared/security/guards";
+import { DEFAULT_BRAND_CONFIG } from "@/shared/theme/brand-config";
 
 async function ApprovedAppGate({ children }: { children: ReactNode }) {
   let ctx: Awaited<ReturnType<typeof requireApprovedMembership>>;
@@ -30,16 +31,25 @@ async function ApprovedAppGate({ children }: { children: ReactNode }) {
     redirect("/login");
   }
 
+  const brand = ctx.membership.brandConfig ?? DEFAULT_BRAND_CONFIG;
+  const brandStyle = {
+    "--brand-primary": brand.primaryColor,
+    "--brand-accent": brand.accentColor,
+  } as CSSProperties;
+
   return (
-    <>
+    <div style={brandStyle} className="flex flex-1 flex-col">
       <header className="sticky top-0 z-20 flex items-center justify-between border-b border-slate-200 bg-white/95 px-4 py-3 backdrop-blur-sm">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-teal-700 text-white">
+          <div
+            style={{ backgroundColor: brand.primaryColor }}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-white"
+          >
             <Building2 className="h-4 w-4" aria-hidden="true" />
           </div>
           <div className="min-w-0">
             <p className="truncate text-sm font-bold text-slate-900">
-              {ctx.membership.condominiumName}
+              {brand.displayName ?? ctx.membership.condominiumName}
             </p>
             <p className="truncate text-[11px] text-slate-500">
               {ctx.membership.block} • {ctx.membership.unit}
@@ -60,7 +70,7 @@ async function ApprovedAppGate({ children }: { children: ReactNode }) {
 
       <main className="flex-1 px-4 py-5">{children}</main>
       <BottomNav />
-    </>
+    </div>
   );
 }
 

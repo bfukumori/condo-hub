@@ -1,7 +1,7 @@
 "use client";
 
-import { Check, CheckCircle2, RefreshCw, X } from "lucide-react";
-import { useState } from "react";
+import { Check, CheckCircle2, Pencil, RefreshCw, X } from "lucide-react";
+import { type SubmitEvent, useState } from "react";
 import type {
   ListingStatus,
   ServicePostStatus,
@@ -23,6 +23,30 @@ const STATUS_LABELS: Record<ListingStatus, string> = {
   RESERVED: "Reservado",
   CLOSED: "Concluído",
 };
+
+type EditingState =
+  | {
+      kind: "classified";
+      id: string;
+      title: string;
+      description: string;
+      priceBrl: string;
+    }
+  | {
+      kind: "garage";
+      id: string;
+      title: string;
+      availabilityText: string;
+      priceBrl: string;
+    }
+  | {
+      kind: "service";
+      id: string;
+      title: string;
+      description: string;
+      availability: string;
+    }
+  | null;
 
 export function MyListingsSection({
   initialClassifieds,
@@ -50,6 +74,7 @@ export function MyListingsSection({
   const [outgoing] = useState<ReservationDetailDto[]>(
     initialOutgoingReservations,
   );
+  const [editing, setEditing] = useState<EditingState>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -178,6 +203,112 @@ export function MyListingsSection({
       );
     } catch {
       setErrorMessage("Erro de conexão ao atualizar serviço.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleSaveEdit(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editing) {
+      return;
+    }
+
+    setBusyId(editing.id);
+    setErrorMessage(null);
+
+    try {
+      if (editing.kind === "classified") {
+        const target = myClassifieds.find((c) => c.id === editing.id);
+        const priceCents =
+          target?.kind === "DONATION"
+            ? 0
+            : Math.round(
+                Number.parseFloat(editing.priceBrl.replace(",", ".")) * 100,
+              );
+
+        const response = await fetch(`/api/classifieds/${editing.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: editing.title,
+            description: editing.description,
+            ...(target?.kind === "SALE" ? { priceCents } : {}),
+          }),
+        });
+        const body = (await response.json().catch(() => ({}))) as {
+          item?: ClassifiedItemDto;
+          error?: { message?: string };
+        };
+        if (!response.ok || !body.item) {
+          setErrorMessage(body.error?.message ?? "Erro ao salvar edição.");
+          return;
+        }
+        const updated = body.item;
+        setMyClassifieds((prev) =>
+          prev.map((c) => (c.id === updated.id ? updated : c)),
+        );
+      } else if (editing.kind === "garage") {
+        const target = myGarageListings.find((g) => g.id === editing.id);
+        const needsPrice =
+          target?.type === "MONTHLY" || target?.type === "DAILY";
+        const priceCents = needsPrice
+          ? Math.round(
+              Number.parseFloat(editing.priceBrl.replace(",", ".")) * 100,
+            )
+          : undefined;
+
+        const response = await fetch(`/api/garage-listings/${editing.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: editing.title,
+            availabilityText: editing.availabilityText,
+            ...(needsPrice ? { priceCents } : {}),
+          }),
+        });
+        const body = (await response.json().catch(() => ({}))) as {
+          listing?: GarageListingDto;
+          error?: { message?: string };
+        };
+        if (!response.ok || !body.listing) {
+          setErrorMessage(body.error?.message ?? "Erro ao salvar edição.");
+          return;
+        }
+        const updated = body.listing;
+        setMyGarageListings((prev) =>
+          prev.map((g) => (g.id === updated.id ? updated : g)),
+        );
+      } else {
+        const response = await fetch(`/api/services/${editing.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: editing.title,
+            description: editing.description,
+            availability:
+              editing.availability.trim().length > 0
+                ? editing.availability.trim()
+                : null,
+          }),
+        });
+        const body = (await response.json().catch(() => ({}))) as {
+          post?: ServicePostDto;
+          error?: { message?: string };
+        };
+        if (!response.ok || !body.post) {
+          setErrorMessage(body.error?.message ?? "Erro ao salvar edição.");
+          return;
+        }
+        const updated = body.post;
+        setMyServicePosts((prev) =>
+          prev.map((s) => (s.id === updated.id ? updated : s)),
+        );
+      }
+
+      setEditing(null);
+    } catch {
+      setErrorMessage("Erro de conexão ao salvar alterações.");
     } finally {
       setBusyId(null);
     }
@@ -374,6 +505,8 @@ export function MyListingsSection({
           <ul className="space-y-2.5">
             {myGarageListings.map((listing) => {
               const isBusy = busyId === listing.id;
+              const isEditingThis =
+                editing?.kind === "garage" && editing.id === listing.id;
               return (
                 <li
                   key={listing.id}
@@ -389,10 +522,94 @@ export function MyListingsSection({
                         {listing.availabilityText}
                       </p>
                     </div>
-                    <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
-                      {STATUS_LABELS[listing.status]}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditing(
+                            isEditingThis
+                              ? null
+                              : {
+                                  kind: "garage",
+                                  id: listing.id,
+                                  title: listing.title,
+                                  availabilityText: listing.availabilityText,
+                                  priceBrl:
+                                    listing.priceCents && listing.priceCents > 0
+                                      ? (listing.priceCents / 100)
+                                          .toFixed(2)
+                                          .replace(".", ",")
+                                      : "",
+                                },
+                          )
+                        }
+                        aria-label={`Editar ${listing.title}`}
+                        className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                      >
+                        <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                      <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                        {STATUS_LABELS[listing.status]}
+                      </span>
+                    </div>
                   </div>
+
+                  {isEditingThis ? (
+                    <form onSubmit={handleSaveEdit} className="space-y-2 pt-1">
+                      <input
+                        type="text"
+                        required
+                        minLength={3}
+                        value={editing.title}
+                        onChange={(e) =>
+                          setEditing({ ...editing, title: e.target.value })
+                        }
+                        className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                      />
+                      <input
+                        type="text"
+                        required
+                        minLength={2}
+                        value={editing.availabilityText}
+                        onChange={(e) =>
+                          setEditing({
+                            ...editing,
+                            availabilityText: e.target.value,
+                          })
+                        }
+                        className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                      />
+                      {listing.type === "MONTHLY" ||
+                      listing.type === "DAILY" ? (
+                        <input
+                          type="text"
+                          required
+                          value={editing.priceBrl}
+                          onChange={(e) =>
+                            setEditing({ ...editing, priceBrl: e.target.value })
+                          }
+                          placeholder="Valor (R$)"
+                          className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                        />
+                      ) : null}
+                      <div className="flex gap-2">
+                        <button
+                          type="submit"
+                          disabled={isBusy}
+                          className="flex-1 rounded-xl bg-teal-700 px-3 py-2 text-xs font-semibold text-white"
+                        >
+                          Salvar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditing(null)}
+                          className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600"
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    </form>
+                  ) : null}
 
                   <div className="grid grid-cols-3 gap-1.5">
                     {(["AVAILABLE", "RESERVED", "CLOSED"] as const).map(
@@ -435,6 +652,8 @@ export function MyListingsSection({
           <ul className="space-y-2.5">
             {myClassifieds.map((item) => {
               const isBusy = busyId === item.id;
+              const isEditingThis =
+                editing?.kind === "classified" && editing.id === item.id;
               return (
                 <li
                   key={item.id}
@@ -451,7 +670,32 @@ export function MyListingsSection({
                           : formatPriceBrl(item.priceCents)}
                       </p>
                     </div>
-                    <div className="flex gap-1">
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditing(
+                            isEditingThis
+                              ? null
+                              : {
+                                  kind: "classified",
+                                  id: item.id,
+                                  title: item.title,
+                                  description: item.description,
+                                  priceBrl:
+                                    item.kind === "SALE"
+                                      ? (item.priceCents / 100)
+                                          .toFixed(2)
+                                          .replace(".", ",")
+                                      : "",
+                                },
+                          )
+                        }
+                        aria-label={`Editar ${item.title}`}
+                        className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                      >
+                        <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
                       {item.isExpired && item.status !== "CLOSED" ? (
                         <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-700">
                           Expirado
@@ -462,6 +706,62 @@ export function MyListingsSection({
                       </span>
                     </div>
                   </div>
+
+                  {isEditingThis ? (
+                    <form onSubmit={handleSaveEdit} className="space-y-2 pt-1">
+                      <input
+                        type="text"
+                        required
+                        minLength={3}
+                        value={editing.title}
+                        onChange={(e) =>
+                          setEditing({ ...editing, title: e.target.value })
+                        }
+                        className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                      />
+                      <textarea
+                        rows={2}
+                        required
+                        minLength={5}
+                        value={editing.description}
+                        onChange={(e) =>
+                          setEditing({
+                            ...editing,
+                            description: e.target.value,
+                          })
+                        }
+                        className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                      />
+                      {item.kind === "SALE" ? (
+                        <input
+                          type="text"
+                          required
+                          value={editing.priceBrl}
+                          onChange={(e) =>
+                            setEditing({ ...editing, priceBrl: e.target.value })
+                          }
+                          placeholder="Valor (R$)"
+                          className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                        />
+                      ) : null}
+                      <div className="flex gap-2">
+                        <button
+                          type="submit"
+                          disabled={isBusy}
+                          className="flex-1 rounded-xl bg-teal-700 px-3 py-2 text-xs font-semibold text-white"
+                        >
+                          Salvar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditing(null)}
+                          className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600"
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    </form>
+                  ) : null}
 
                   {item.status !== "CLOSED" ? (
                     <div className="flex gap-2">
@@ -506,6 +806,8 @@ export function MyListingsSection({
             {myServicePosts.map((post) => {
               const isBusy = busyId === post.id;
               const isActive = post.status === "ACTIVE";
+              const isEditingThis =
+                editing?.kind === "service" && editing.id === post.id;
               return (
                 <li
                   key={post.id}
@@ -520,16 +822,94 @@ export function MyListingsSection({
                         {post.direction === "OFFER" ? "Oferta" : "Solicitação"}
                       </p>
                     </div>
-                    <span
-                      className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                        isActive
-                          ? "bg-teal-50 text-teal-800"
-                          : "bg-slate-100 text-slate-600"
-                      }`}
-                    >
-                      {isActive ? "Ativo" : "Encerrado"}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditing(
+                            isEditingThis
+                              ? null
+                              : {
+                                  kind: "service",
+                                  id: post.id,
+                                  title: post.title,
+                                  description: post.description,
+                                  availability: post.availability ?? "",
+                                },
+                          )
+                        }
+                        aria-label={`Editar ${post.title}`}
+                        className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                      >
+                        <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                      <span
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          isActive
+                            ? "bg-teal-50 text-teal-800"
+                            : "bg-slate-100 text-slate-600"
+                        }`}
+                      >
+                        {isActive ? "Ativo" : "Encerrado"}
+                      </span>
+                    </div>
                   </div>
+
+                  {isEditingThis ? (
+                    <form onSubmit={handleSaveEdit} className="space-y-2 pt-1">
+                      <input
+                        type="text"
+                        required
+                        minLength={3}
+                        value={editing.title}
+                        onChange={(e) =>
+                          setEditing({ ...editing, title: e.target.value })
+                        }
+                        className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                      />
+                      <textarea
+                        rows={2}
+                        required
+                        minLength={5}
+                        value={editing.description}
+                        onChange={(e) =>
+                          setEditing({
+                            ...editing,
+                            description: e.target.value,
+                          })
+                        }
+                        className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                      />
+                      <input
+                        type="text"
+                        value={editing.availability}
+                        onChange={(e) =>
+                          setEditing({
+                            ...editing,
+                            availability: e.target.value,
+                          })
+                        }
+                        placeholder="Horários (opcional)"
+                        className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                      />
+                      <div className="flex gap-2">
+                        <button
+                          type="submit"
+                          disabled={isBusy}
+                          className="flex-1 rounded-xl bg-teal-700 px-3 py-2 text-xs font-semibold text-white"
+                        >
+                          Salvar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditing(null)}
+                          className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600"
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    </form>
+                  ) : null}
 
                   <button
                     type="button"

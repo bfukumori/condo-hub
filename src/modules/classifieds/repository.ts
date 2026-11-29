@@ -49,6 +49,18 @@ export interface ClassifiedsRepository {
     authorId: string;
     now: Date;
   }): Promise<ClassifiedItemDto | null>;
+  updateByAuthorInCondominium(params: {
+    id: string;
+    condominiumId: string;
+    authorId: string;
+    data: {
+      title?: string;
+      description?: string;
+      condition?: ItemCondition;
+      priceCents?: number;
+    };
+    now: Date;
+  }): Promise<ClassifiedItemDto | null>;
 }
 
 interface RawClassifiedRow {
@@ -278,6 +290,39 @@ export function createClassifiedsRepository(
         data: {
           status: "CLOSED",
         },
+      });
+
+      if (updated.count === 0) {
+        return null;
+      }
+
+      const refreshed = await prisma.classifiedItem.findFirst({
+        where: { id, condominiumId },
+      });
+      if (!refreshed) {
+        return null;
+      }
+
+      const authors = await loadAuthorsMap(prisma, condominiumId, [
+        refreshed.authorId,
+      ]);
+      return mapClassifiedDto(refreshed, authors, now);
+    },
+
+    async updateByAuthorInCondominium({
+      id,
+      condominiumId,
+      authorId,
+      data,
+      now,
+    }) {
+      const updated = await prisma.classifiedItem.updateMany({
+        where: {
+          id,
+          condominiumId,
+          authorId,
+        },
+        data,
       });
 
       if (updated.count === 0) {
