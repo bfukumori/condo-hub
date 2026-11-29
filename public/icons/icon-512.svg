@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
+  <title>CondoHub</title>
+  <rect width="512" height="512" rx="112" fill="#0F766E"/>
+  <path d="M256 92L96 214V410H208V294H304V410H416V214L256 92Z" fill="#FFFFFF"/>
+  <rect x="230" y="188" width="52" height="52" rx="10" fill="#0F766E"/>
+</svg>

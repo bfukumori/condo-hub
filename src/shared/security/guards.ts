@@ -1,0 +1,262 @@
+import type {
+  MembershipRole,
+  MembershipStatus,
+} from "@/generated/prisma/client";
+import { getPrismaClient } from "@/shared/db/prisma";
+import { AppError } from "@/shared/http/errors";
+import { getSessionFromCookies, type SessionPayload } from "./session";
+
+export interface SafeUser {
+  id: string;
+  email: string;
+  fullName: string;
+  whatsappMasked: string;
+}
+
+export interface SafeMembership {
+  id: string;
+  userId: string;
+  condominiumId: string;
+  condominiumName: string;
+  condominiumSlug: string;
+  block: string;
+  unit: string;
+  role: MembershipRole;
+  status: MembershipStatus;
+}
+
+export interface UserWithMemberships {
+  user: SafeUser;
+  memberships: SafeMembership[];
+}
+
+export interface SecurityLoader {
+  findUserWithMemberships(userId: string): Promise<UserWithMemberships | null>;
+}
+
+export interface AuthenticatedContext {
+  user: SafeUser;
+  memberships: SafeMembership[];
+  session: SessionPayload;
+}
+
+export interface ApprovedMembershipContext {
+  user: SafeUser;
+  membership: SafeMembership;
+  condominiumId: string;
+}
+
+export type CondominiumAdminContext = ApprovedMembershipContext;
+
+export function createPrismaSecurityLoader(): SecurityLoader {
+  return {
+    async findUserWithMemberships(userId: string) {
+      const db = getPrismaClient();
+      const record = await db.user.findUnique({
+        where: { id: userId },
+        select: {
+          id: true,
+          email: true,
+          fullName: true,
+          whatsappMasked: true,
+          memberships: {
+            orderBy: { createdAt: "asc" },
+            select: {
+              id: true,
+              userId: true,
+              condominiumId: true,
+              block: true,
+              unit: true,
+              role: true,
+              status: true,
+              condominium: {
+                select: {
+                  name: true,
+                  slug: true,
+                },
+              },
+            },
+          },
+        },
+      });
+
+      if (!record) {
+        return null;
+      }
+
+      return {
+        user: {
+          id: record.id,
+          email: record.email,
+          fullName: record.fullName,
+          whatsappMasked: record.whatsappMasked,
+        },
+        memberships: record.memberships.map((m) => ({
+          id: m.id,
+          userId: m.userId,
+          condominiumId: m.condominiumId,
+          condominiumName: m.condominium.name,
+          condominiumSlug: m.condominium.slug,
+          block: m.block,
+          unit: m.unit,
+          role: m.role,
+          status: m.status,
+        })),
+      };
+    },
+  };
+}
+
+export interface GuardDependencies {
+  getSession?: () => Promise<SessionPayload | null>;
+  loader?: SecurityLoader;
+}
+
+export async function requireAuthenticatedUser(
+  deps?: GuardDependencies,
+): Promise<AuthenticatedContext> {
+  const getSession = deps?.getSession ?? getSessionFromCookies;
+  const session = await getSession();
+  if (!session) {
+    throw new AppError("UNAUTHORIZED", 401, "Sessão inválida ou expirada.");
+  }
+
+  const loader = deps?.loader ?? createPrismaSecurityLoader();
+  const data = await loader.findUserWithMemberships(session.sub);
+  if (!data) {
+    throw new AppError("UNAUTHORIZED", 401, "Usuário não encontrado.");
+  }
+
+  return {
+    user: data.user,
+    memberships: data.memberships,
+    session,
+  };
+}
+
+export function resolveActiveMembership(
+  memberships: SafeMembership[],
+  options?: { requestedCondominiumId?: string; sessionCondominiumId?: string },
+): SafeMembership | null {
+  if (options?.requestedCondominiumId) {
+    return (
+      memberships.find(
+        (m) => m.condominiumId === options.requestedCondominiumId,
+      ) ?? null
+    );
+  }
+
+  if (options?.sessionCondominiumId) {
+    const fromSession = memberships.find(
+      (m) => m.condominiumId === options.sessionCondominiumId,
+    );
+    if (fromSession) {
+      return fromSession;
+    }
+  }
+
+  return (
+    memberships.find((m) => m.status === "APPROVED") ?? memberships[0] ?? null
+  );
+}
+
+export async function requireApprovedMembership(
+  options?: { condominiumId?: string },
+  deps?: GuardDependencies,
+): Promise<ApprovedMembershipContext> {
+  const { user, memberships, session } = await requireAuthenticatedUser(deps);
+
+  if (options?.condominiumId) {
+    const target = memberships.find(
+      (m) => m.condominiumId === options.condominiumId,
+    );
+    if (!target) {
+      throw new AppError(
+        "CROSS_TENANT_FORBIDDEN",
+        403,
+        "Você não pertence ao condomínio informado.",
+      );
+    }
+
+    if (target.status === "PENDING") {
+      throw new AppError(
+        "MEMBERSHIP_PENDING",
+        403,
+        "Seu cadastro ainda está aguardando aprovação da administração.",
+      );
+    }
+
+    if (target.status === "REJECTED") {
+      throw new AppError(
+        "MEMBERSHIP_REJECTED",
+        403,
+        "Sua solicitação de vínculo neste condomínio foi recusada.",
+      );
+    }
+
+    return {
+      user,
+      membership: target,
+      condominiumId: target.condominiumId,
+    };
+  }
+
+  const resolved = resolveActiveMembership(memberships, {
+    sessionCondominiumId: session.activeCondominiumId,
+  });
+
+  if (!resolved) {
+    throw new AppError(
+      "MEMBERSHIP_REQUIRED",
+      403,
+      "Você ainda não solicitou vínculo a um condomínio.",
+    );
+  }
+
+  if (resolved.status === "PENDING") {
+    throw new AppError(
+      "MEMBERSHIP_PENDING",
+      403,
+      "Seu cadastro ainda está aguardando aprovação da administração.",
+    );
+  }
+
+  if (resolved.status === "REJECTED") {
+    throw new AppError(
+      "MEMBERSHIP_REJECTED",
+      403,
+      "Sua solicitação de vínculo neste condomínio foi recusada.",
+    );
+  }
+
+  return {
+    user,
+    membership: resolved,
+    condominiumId: resolved.condominiumId,
+  };
+}
+
+export async function requireCondominiumAdmin(
+  options?: { condominiumId?: string },
+  deps?: GuardDependencies,
+): Promise<CondominiumAdminContext> {
+  const ctx = await requireApprovedMembership(options, deps);
+
+  if (ctx.membership.role !== "ADMIN") {
+    throw new AppError(
+      "ADMIN_REQUIRED",
+      403,
+      "Acesso restrito à administração do condomínio.",
+    );
+  }
+
+  if (options?.condominiumId && options.condominiumId !== ctx.condominiumId) {
+    throw new AppError(
+      "CROSS_TENANT_FORBIDDEN",
+      403,
+      "Operação não permitida para outro condomínio.",
+    );
+  }
+
+  return ctx;
+}

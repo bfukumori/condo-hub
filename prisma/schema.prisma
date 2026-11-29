@@ -1,0 +1,196 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum MembershipRole {
+  RESIDENT
+  ADMIN
+}
+
+enum MembershipStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum GarageListingType {
+  MONTHLY
+  DAILY
+  LOAN
+  REQUEST
+}
+
+enum ListingStatus {
+  AVAILABLE
+  RESERVED
+  CLOSED
+}
+
+enum ClassifiedKind {
+  SALE
+  DONATION
+}
+
+enum ItemCondition {
+  NEW
+  USED
+}
+
+enum ServiceDirection {
+  OFFER
+  REQUEST
+}
+
+enum ServiceCategory {
+  MANUTENCAO
+  AULAS
+  ALIMENTACAO
+  TECNOLOGIA
+  PETS
+  LIMPEZA
+  OUTROS
+}
+
+enum ServicePostStatus {
+  ACTIVE
+  CLOSED
+}
+
+enum ReservationTargetType {
+  GARAGE
+  CLASSIFIED
+}
+
+enum ReservationStatus {
+  PENDING_OWNER
+  CONFIRMED
+  CANCELLED
+}
+
+model Condominium {
+  id          String   @id @default(uuid())
+  name        String
+  slug        String   @unique
+  cep         String
+  address     String
+  brandConfig Json?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  memberships Membership[]
+  garageMaps  GarageMap[]
+}
+
+model User {
+  id                String   @id @default(uuid())
+  email             String   @unique
+  passwordHash      String?
+  googleId          String?  @unique
+  fullName          String
+  whatsappEncrypted String   @default("")
+  whatsappMasked    String   @default("")
+  createdAt         DateTime @default(now())
+
+  memberships Membership[]
+}
+
+model Membership {
+  id            String           @id @default(uuid())
+  userId        String
+  condominiumId String
+  block         String
+  unit          String
+  role          MembershipRole   @default(RESIDENT)
+  status        MembershipStatus @default(PENDING)
+  createdAt     DateTime         @default(now())
+
+  user        User        @relation(fields: [userId], references: [id])
+  condominium Condominium @relation(fields: [condominiumId], references: [id])
+
+  @@unique([userId, condominiumId])
+  @@index([condominiumId, status])
+}
+
+model GarageMap {
+  id            String   @id @default(uuid())
+  condominiumId String
+  floorName     String
+  imageUrl      String
+  createdAt     DateTime @default(now())
+
+  condominium Condominium     @relation(fields: [condominiumId], references: [id])
+  listings    GarageListing[]
+
+  @@index([condominiumId])
+}
+
+model GarageListing {
+  id               String            @id @default(uuid())
+  condominiumId    String
+  authorId         String
+  mapId            String?
+  type             GarageListingType
+  title            String
+  priceCents       Int?
+  availabilityText String
+  notes            String?
+  pinX             Float?
+  pinY             Float?
+  status           ListingStatus     @default(AVAILABLE)
+  createdAt        DateTime          @default(now())
+
+  map GarageMap? @relation(fields: [mapId], references: [id])
+
+  @@index([condominiumId, status, type])
+}
+
+model ClassifiedItem {
+  id            String         @id @default(uuid())
+  condominiumId String
+  authorId      String
+  kind          ClassifiedKind
+  title         String
+  description   String
+  condition     ItemCondition
+  priceCents    Int            @default(0)
+  photos        String[]
+  status        ListingStatus  @default(AVAILABLE)
+  expiresAt     DateTime
+  createdAt     DateTime       @default(now())
+
+  @@index([condominiumId, status, expiresAt])
+}
+
+model ServicePost {
+  id            String            @id @default(uuid())
+  condominiumId String
+  authorId      String
+  direction     ServiceDirection
+  category      ServiceCategory
+  title         String
+  description   String
+  availability  String?
+  status        ServicePostStatus @default(ACTIVE)
+  createdAt     DateTime          @default(now())
+
+  @@index([condominiumId, direction, category, status])
+}
+
+model Reservation {
+  id            String                @id @default(uuid())
+  condominiumId String
+  targetType    ReservationTargetType
+  targetId      String
+  requesterId   String
+  ownerId       String
+  status        ReservationStatus     @default(PENDING_OWNER)
+  createdAt     DateTime              @default(now())
+
+  @@index([condominiumId, ownerId, status])
+  @@index([targetType, targetId])
+}

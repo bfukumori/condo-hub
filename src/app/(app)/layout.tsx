@@ -1,0 +1,84 @@
+import { Building2, Shield } from "lucide-react";
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { type ReactNode, Suspense } from "react";
+import { BottomNav } from "@/components/layout/bottom-nav";
+import { MobileFrame } from "@/components/layout/mobile-frame";
+import { isAppError } from "@/shared/http/errors";
+import { requireApprovedMembership } from "@/shared/security/guards";
+
+async function ApprovedAppGate({ children }: { children: ReactNode }) {
+  let ctx: Awaited<ReturnType<typeof requireApprovedMembership>>;
+  try {
+    ctx = await requireApprovedMembership();
+  } catch (error) {
+    if (isAppError(error)) {
+      if (error.code === "UNAUTHORIZED") {
+        redirect("/login");
+      }
+      if (error.code === "MEMBERSHIP_REQUIRED") {
+        redirect("/");
+      }
+      if (
+        error.code === "MEMBERSHIP_PENDING" ||
+        error.code === "MEMBERSHIP_REJECTED"
+      ) {
+        redirect("/pending");
+      }
+    }
+    redirect("/login");
+  }
+
+  return (
+    <>
+      <header className="sticky top-0 z-20 flex items-center justify-between border-b border-slate-200 bg-white/95 px-4 py-3 backdrop-blur-sm">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-teal-700 text-white">
+            <Building2 className="h-4 w-4" aria-hidden="true" />
+          </div>
+          <div className="min-w-0">
+            <p className="truncate text-sm font-bold text-slate-900">
+              {ctx.membership.condominiumName}
+            </p>
+            <p className="truncate text-[11px] text-slate-500">
+              {ctx.membership.block} • {ctx.membership.unit}
+            </p>
+          </div>
+        </div>
+
+        {ctx.membership.role === "ADMIN" ? (
+          <Link
+            href="/admin"
+            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-800 hover:bg-teal-100"
+          >
+            <Shield className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Admin</span>
+          </Link>
+        ) : null}
+      </header>
+
+      <main className="flex-1 px-4 py-5">{children}</main>
+      <BottomNav />
+    </>
+  );
+}
+
+export default function ProtectedAppLayout({
+  children,
+}: {
+  children: ReactNode;
+}) {
+  return (
+    <MobileFrame withBottomPadding>
+      <Suspense
+        fallback={
+          <div className="flex flex-1 items-center justify-center p-6 text-sm text-slate-500">
+            Carregando área do morador...
+          </div>
+        }
+      >
+        <ApprovedAppGate>{children}</ApprovedAppGate>
+      </Suspense>
+    </MobileFrame>
+  );
+}
