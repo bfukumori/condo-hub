@@ -94,3 +94,16 @@ export function getGoogleOAuthEnv(
 export function getR2Env(rawEnv: NodeJS.ProcessEnv = process.env): R2Env {
   return r2EnvSchema.parse(rawEnv);
 }
+
+export function getSuperAdminEmails(
+  rawEnv: NodeJS.ProcessEnv = process.env,
+): string[] {
+  const raw = rawEnv.SUPER_ADMIN_EMAILS;
+  if (!raw) {
+    return [];
+  }
+  return raw
+    .split(",")
+    .map((email) => email.trim().toLowerCase())
+    .filter((email) => email.length > 0);
+}

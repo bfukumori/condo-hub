@@ -100,7 +100,8 @@ bun run db:seed
 O seed cria o condomínio inicial **Residencial Aurora** (`slug: residencial-aurora`) e o usuário `ADMIN` configurado em `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` (padrão: `admin@residencialaurora.com.br` / `Admin@CondoHub2026`).
 
 - Convite para novos moradores: `http://localhost:3000/join/residencial-aurora`
-- Painel administrativo: `http://localhost:3000/admin`
+- Painel administrativo do condomínio: `http://localhost:3000/admin`
+- Painel Super-Admin (criação de novos condomínios, restrito a `SUPER_ADMIN_EMAILS`): `http://localhost:3000/super-admin`
 
 ### 5. Iniciar servidor de desenvolvimento
 

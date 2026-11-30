@@ -1,3 +1,4 @@
+import { getSuperAdminEmails } from "@/env";
 import type {
   MembershipRole,
   MembershipStatus,
@@ -265,5 +266,30 @@ export async function requireCondominiumAdmin(
     );
   }
 
+  return ctx;
+}
+
+export function isSuperAdminEmail(
+  email: string,
+  allowList?: string[],
+): boolean {
+  const allowed = allowList ?? getSuperAdminEmails();
+  if (allowed.length === 0) {
+    return false;
+  }
+  return allowed.includes(email.trim().toLowerCase());
+}
+
+export async function requireSuperAdmin(
+  deps?: GuardDependencies & { superAdminEmails?: string[] },
+): Promise<AuthenticatedContext> {
+  const ctx = await requireAuthenticatedUser(deps);
+  if (!isSuperAdminEmail(ctx.user.email, deps?.superAdminEmails)) {
+    throw new AppError(
+      "SUPER_ADMIN_REQUIRED",
+      403,
+      "Acesso restrito ao Super-Admin da plataforma.",
+    );
+  }
   return ctx;
 }

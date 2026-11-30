@@ -12,6 +12,7 @@ import { createGarageService } from "@/modules/garage/service";
 import { createReservationsService } from "@/modules/reservations/service";
 import { createServicesService } from "@/modules/services/service";
 import {
+  isSuperAdminEmail,
   requireApprovedMembership,
   requireAuthenticatedUser,
 } from "@/shared/security/guards";
@@ -117,6 +118,16 @@ async function ProfileContent() {
         >
           <Shield className="h-4 w-4" aria-hidden="true" />
           <span>Abrir painel de aprovações</span>
+        </Link>
+      ) : null}
+
+      {isSuperAdminEmail(ctx.user.email) ? (
+        <Link
+          href="/super-admin"
+          className="flex w-full items-center justify-center gap-2 rounded-xl border border-teal-200 bg-teal-50 px-4 py-3 text-sm font-semibold text-teal-900 transition-colors hover:bg-teal-100"
+        >
+          <Building2 className="h-4 w-4" aria-hidden="true" />
+          <span>Painel Super-Admin (Condomínios)</span>
         </Link>
       ) : null}
 
