@@ -1,6 +1,7 @@
 import { createAuthService } from "@/modules/auth/service";
 import { AppError } from "@/shared/http/errors";
 import { handleRouteError, jsonOk } from "@/shared/http/response";
+import { assertNotBot } from "@/shared/security/bot-protection";
 import { createDistributedRateLimiter } from "@/shared/security/rate-limit";
 import { setSessionCookie } from "@/shared/security/session";
 
@@ -22,6 +23,8 @@ export async function POST(request: Request) {
         `Muitas tentativas. Tente novamente em ${limit.retryAfterSeconds}s.`,
       );
     }
+
+    await assertNotBot({ context: "POST /api/auth/register" });
 
     const body: unknown = await request.json();
     const authService = createAuthService();

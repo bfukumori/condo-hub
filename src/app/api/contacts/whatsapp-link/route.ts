@@ -1,5 +1,6 @@
 import { createContactsService } from "@/modules/contacts/service";
 import { handleRouteError, jsonOk } from "@/shared/http/response";
+import { assertNotBot } from "@/shared/security/bot-protection";
 import { requireApprovedMembership } from "@/shared/security/guards";
 import { createDistributedRateLimiter } from "@/shared/security/rate-limit";
 
@@ -11,6 +12,8 @@ const whatsappRouteRateLimiter = createDistributedRateLimiter({
 export async function POST(request: Request) {
   try {
     const actor = await requireApprovedMembership();
+    await assertNotBot({ context: "POST /api/contacts/whatsapp-link" });
+
     const body: unknown = await request.json();
 
     const service = createContactsService({
