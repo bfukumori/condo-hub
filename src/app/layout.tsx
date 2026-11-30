@@ -1,4 +1,5 @@
 import { Analytics } from "@vercel/analytics/next";
+import { SpeedInsights } from "@vercel/speed-insights/next";
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import type { ReactNode } from "react";
@@ -59,6 +60,7 @@ export default function RootLayout({
       <body className="min-h-full bg-slate-100 font-sans text-slate-900">
         {children}
         <Analytics />
+        <SpeedInsights />
       </body>
     </html>
   );
