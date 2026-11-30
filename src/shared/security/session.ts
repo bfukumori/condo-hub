@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { cookies } from "next/headers";
+import { connection } from "next/server";
 import { z } from "zod";
 import { getSecurityEnv } from "@/env";
 
@@ -117,6 +118,7 @@ export async function clearSessionCookie(): Promise<void> {
 }
 
 export async function getSessionFromCookies(): Promise<SessionPayload | null> {
+  await connection();
   const cookieStore = await cookies();
   const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   if (!token) {
