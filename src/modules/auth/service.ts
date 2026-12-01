@@ -5,6 +5,11 @@ import {
 } from "@/shared/security/guards";
 import { hashPassword, verifyPassword } from "@/shared/security/password";
 import {
+  encryptWhatsapp,
+  maskWhatsapp,
+  normalizeBrazilianWhatsapp,
+} from "@/shared/security/whatsapp";
+import {
   type AuthRepository,
   type AuthUserRecord,
   createAuthRepository,
@@ -14,6 +19,7 @@ import {
   type GoogleUserInfo,
   loginInputSchema,
   registerInputSchema,
+  updateWhatsappInputSchema,
 } from "./schema";
 
 function toSafeUser(record: AuthUserRecord): SafeUser {
@@ -51,11 +57,17 @@ export function createAuthService(repo?: AuthRepository) {
         );
       }
 
+      const normalizedWhatsapp = normalizeBrazilianWhatsapp(input.whatsapp);
+      const whatsappEncrypted = encryptWhatsapp(normalizedWhatsapp);
+      const whatsappMasked = maskWhatsapp(normalizedWhatsapp);
+
       const passwordHash = await hashPassword(input.password);
       const created = await repository.createEmailUser({
         email: input.email,
         fullName: input.fullName,
         passwordHash,
+        whatsappEncrypted,
+        whatsappMasked,
       });
 
       return toAuthSessionResult(created);
@@ -129,6 +141,24 @@ export function createAuthService(repo?: AuthRepository) {
         memberships: data.memberships,
         activeMembership,
       };
+    },
+
+    async updateMyWhatsapp(
+      userId: string,
+      rawInput: unknown,
+    ): Promise<SafeUser> {
+      const input = updateWhatsappInputSchema.parse(rawInput);
+      const normalizedWhatsapp = normalizeBrazilianWhatsapp(input.whatsapp);
+      const whatsappEncrypted = encryptWhatsapp(normalizedWhatsapp);
+      const whatsappMasked = maskWhatsapp(normalizedWhatsapp);
+
+      const updated = await getRepo().updateUserWhatsapp({
+        userId,
+        whatsappEncrypted,
+        whatsappMasked,
+      });
+
+      return toSafeUser(updated);
     },
   };
 }

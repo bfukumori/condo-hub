@@ -1,5 +1,8 @@
 import { AppError } from "@/shared/http/errors";
-import type { ApprovedMembershipContext } from "@/shared/security/guards";
+import {
+  type ApprovedMembershipContext,
+  assertActorHasWhatsapp,
+} from "@/shared/security/guards";
 import {
   type ClassifiedsRepository,
   createClassifiedsRepository,
@@ -29,6 +32,7 @@ export function createClassifiedsService(
       actor: ApprovedMembershipContext;
       input: unknown;
     }): Promise<ClassifiedItemDto> {
+      assertActorHasWhatsapp(params.actor);
       const parsed = createClassifiedInputSchema.parse(params.input);
       const now = nowFn();
 

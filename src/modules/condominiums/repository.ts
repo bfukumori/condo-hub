@@ -17,6 +17,10 @@ export interface CondominiumsRepository {
     address: string;
     brandConfig: BrandConfig;
     initialAdminUserId?: string;
+    initialAdminBlock?: string;
+    initialAdminUnit?: string;
+    initialAdminWhatsappEncrypted?: string;
+    initialAdminWhatsappMasked?: string;
   }): Promise<CondominiumAdminDto>;
   update(input: {
     id: string;
@@ -124,12 +128,25 @@ export function createCondominiumsRepository(
         });
 
         if (input.initialAdminUserId) {
+          if (
+            input.initialAdminWhatsappEncrypted &&
+            input.initialAdminWhatsappMasked
+          ) {
+            await tx.user.update({
+              where: { id: input.initialAdminUserId },
+              data: {
+                whatsappEncrypted: input.initialAdminWhatsappEncrypted,
+                whatsappMasked: input.initialAdminWhatsappMasked,
+              },
+            });
+          }
+
           await tx.membership.create({
             data: {
               userId: input.initialAdminUserId,
               condominiumId: condo.id,
-              block: "Administração",
-              unit: "001",
+              block: input.initialAdminBlock ?? "Administração",
+              unit: input.initialAdminUnit ?? "001",
               role: "ADMIN",
               status: "APPROVED",
             },

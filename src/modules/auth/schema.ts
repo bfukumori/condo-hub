@@ -14,6 +14,19 @@ export const registerInputSchema = z.object({
     .string()
     .min(8, "A senha deve ter pelo menos 8 caracteres.")
     .max(128, "Senha muito longa."),
+  whatsapp: z
+    .string()
+    .trim()
+    .min(10, "Informe seu WhatsApp com DDD.")
+    .max(25, "Número de WhatsApp muito longo."),
+});
+
+export const updateWhatsappInputSchema = z.object({
+  whatsapp: z
+    .string()
+    .trim()
+    .min(10, "Informe seu WhatsApp com DDD.")
+    .max(25, "Número de WhatsApp muito longo."),
 });
 
 export const loginInputSchema = z.object({
@@ -33,6 +46,7 @@ export const googleUserInfoSchema = z.object({
 export type RegisterInput = z.infer<typeof registerInputSchema>;
 export type LoginInput = z.infer<typeof loginInputSchema>;
 export type GoogleUserInfo = z.infer<typeof googleUserInfoSchema>;
+export type UpdateWhatsappInput = z.infer<typeof updateWhatsappInputSchema>;
 
 export interface AuthSessionResult {
   user: SafeUser;

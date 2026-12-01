@@ -229,4 +229,52 @@ describe("super-admin guard and condominiums service", () => {
       statusCode: 404,
     });
   });
+
+  it("requires WhatsApp when assignSelfAsAdmin is true and user has no WhatsApp", async () => {
+    process.env.SESSION_SECRET ??= "test-session-secret-with-at-least-32-chars";
+    process.env.WHATSAPP_ENCRYPTION_KEY ??= "0123456789abcdef".repeat(4);
+    const { repository } = createFakeCondominiumsRepo();
+    const service = createCondominiumsService(repository);
+    const actorWithoutWhatsapp: AuthenticatedContext = {
+      ...makeAuthActor("brunofukumori@gmail.com"),
+      user: {
+        id: "user-no-wpp",
+        email: "brunofukumori@gmail.com",
+        fullName: "Bruno",
+        whatsappMasked: "",
+      },
+    };
+
+    await expect(
+      service.createCondominium({
+        actor: actorWithoutWhatsapp,
+        input: {
+          name: "Condo Sem WhatsApp",
+          slug: "condo-sem-wpp",
+          cep: "01310-100",
+          address: "Rua A, 10",
+          assignSelfAsAdmin: true,
+        },
+      }),
+    ).rejects.toMatchObject({
+      code: "WHATSAPP_REQUIRED",
+      statusCode: 400,
+    });
+
+    const created = await service.createCondominium({
+      actor: actorWithoutWhatsapp,
+      input: {
+        name: "Condo Com WhatsApp",
+        slug: "condo-com-wpp",
+        cep: "01310-100",
+        address: "Rua A, 10",
+        assignSelfAsAdmin: true,
+        adminBlock: "Torre A",
+        adminUnit: "101",
+        adminWhatsapp: "(11) 98765-4321",
+      },
+    });
+
+    expect(created.membersCount).toBe(1);
+  });
 });

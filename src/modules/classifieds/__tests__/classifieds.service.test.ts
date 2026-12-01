@@ -343,4 +343,35 @@ describe("classifieds service", () => {
       service.renewClassified({ actor: author, id: created.id }),
     ).rejects.toMatchObject({ code: "CLASSIFIED_CLOSED", statusCode: 409 });
   });
+
+  it("blocks publishing classifieds when actor has no WhatsApp", async () => {
+    const { repository } = createFakeClassifiedsRepo();
+    const service = createClassifiedsService(repository);
+    const authorWithoutWhatsapp: ApprovedMembershipContext = {
+      ...makeActor({ userId: "no-wpp", condominiumId: "condo-1" }),
+      user: {
+        id: "no-wpp",
+        email: "no-wpp@test.com",
+        fullName: "Sem WhatsApp",
+        whatsappMasked: "",
+      },
+    };
+
+    await expect(
+      service.createClassified({
+        actor: authorWithoutWhatsapp,
+        input: {
+          kind: "SALE",
+          title: "Cadeira ergonômica",
+          description: "Em ótimo estado",
+          condition: "GOOD",
+          priceCents: 25000,
+          photos: [],
+        },
+      }),
+    ).rejects.toMatchObject({
+      code: "WHATSAPP_REQUIRED",
+      statusCode: 400,
+    });
+  });
 });

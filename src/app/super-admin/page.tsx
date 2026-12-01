@@ -70,6 +70,7 @@ async function SuperAdminContent() {
       <main className="flex-1 px-4 py-5">
         <SuperAdminCondominiumsPanel
           initialCondominiums={initialCondominiums}
+          hasWhatsapp={actor.user.whatsappMasked.trim().length > 0}
         />
       </main>
     </div>

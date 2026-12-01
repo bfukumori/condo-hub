@@ -1,5 +1,10 @@
 import { AppError } from "@/shared/http/errors";
 import type { AuthenticatedContext } from "@/shared/security/guards";
+import {
+  encryptWhatsapp,
+  maskWhatsapp,
+  normalizeBrazilianWhatsapp,
+} from "@/shared/security/whatsapp";
 import { parseBrandConfig } from "@/shared/theme/brand-config";
 import {
   type CondominiumsRepository,
@@ -41,6 +46,23 @@ export function createCondominiumsService(repo?: CondominiumsRepository) {
         ...(parsed.displayName ? { displayName: parsed.displayName } : {}),
       });
 
+      let initialAdminWhatsappEncrypted: string | undefined;
+      let initialAdminWhatsappMasked: string | undefined;
+
+      if (parsed.assignSelfAsAdmin) {
+        if (parsed.adminWhatsapp) {
+          const normalized = normalizeBrazilianWhatsapp(parsed.adminWhatsapp);
+          initialAdminWhatsappEncrypted = encryptWhatsapp(normalized);
+          initialAdminWhatsappMasked = maskWhatsapp(normalized);
+        } else if (params.actor.user.whatsappMasked.trim().length === 0) {
+          throw new AppError(
+            "WHATSAPP_REQUIRED",
+            400,
+            "Informe seu WhatsApp para se vincular como Admin do condomínio.",
+          );
+        }
+      }
+
       return repository.create({
         name: parsed.name,
         slug: parsed.slug,
@@ -50,6 +72,10 @@ export function createCondominiumsService(repo?: CondominiumsRepository) {
         initialAdminUserId: parsed.assignSelfAsAdmin
           ? params.actor.user.id
           : undefined,
+        initialAdminBlock: parsed.adminBlock,
+        initialAdminUnit: parsed.adminUnit,
+        initialAdminWhatsappEncrypted,
+        initialAdminWhatsappMasked,
       });
     },
 

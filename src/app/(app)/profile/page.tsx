@@ -6,6 +6,7 @@ import { Suspense } from "react";
 import { LogoutButton } from "@/components/auth/logout-button";
 import { CondominiumSwitcher } from "@/components/profile/condominium-switcher";
 import { MyListingsSection } from "@/components/profile/my-listings-section";
+import { WhatsappSettingsCard } from "@/components/profile/whatsapp-settings-card";
 import { ProfileSkeleton } from "@/components/ui/loading-skeletons";
 import { createClassifiedsService } from "@/modules/classifieds/service";
 import { createGarageService } from "@/modules/garage/service";
@@ -97,6 +98,8 @@ async function ProfileContent() {
           </div>
         </dl>
       </div>
+
+      <WhatsappSettingsCard initialWhatsappMasked={ctx.user.whatsappMasked} />
 
       <CondominiumSwitcher
         activeCondominiumId={ctx.condominiumId}

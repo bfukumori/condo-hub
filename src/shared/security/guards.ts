@@ -244,6 +244,21 @@ export async function requireApprovedMembership(
   };
 }
 
+/**
+ * Ensures the authenticated user has a registered WhatsApp number before publishing listings.
+ */
+export function assertActorHasWhatsapp(
+  actor: Pick<ApprovedMembershipContext, "user">,
+): void {
+  if (actor.user.whatsappMasked.trim().length === 0) {
+    throw new AppError(
+      "WHATSAPP_REQUIRED",
+      400,
+      "Cadastre seu WhatsApp no perfil antes de publicar anúncios.",
+    );
+  }
+}
+
 export async function requireCondominiumAdmin(
   options?: { condominiumId?: string },
   deps?: GuardDependencies,

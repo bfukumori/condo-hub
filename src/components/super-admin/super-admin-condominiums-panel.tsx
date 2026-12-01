@@ -16,8 +16,10 @@ function toSlug(value: string): string {
 
 export function SuperAdminCondominiumsPanel({
   initialCondominiums,
+  hasWhatsapp = false,
 }: {
   initialCondominiums: CondominiumAdminDto[];
+  hasWhatsapp?: boolean;
 }) {
   const [condominiums, setCondominiums] =
     useState<CondominiumAdminDto[]>(initialCondominiums);
@@ -30,6 +32,9 @@ export function SuperAdminCondominiumsPanel({
   const [accentColor, setAccentColor] = useState("#0d9488");
   const [displayName, setDisplayName] = useState("");
   const [assignSelfAsAdmin, setAssignSelfAsAdmin] = useState(true);
+  const [adminBlock, setAdminBlock] = useState("Administração");
+  const [adminUnit, setAdminUnit] = useState("001");
+  const [adminWhatsapp, setAdminWhatsapp] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
@@ -68,6 +73,19 @@ export function SuperAdminCondominiumsPanel({
             ? { displayName: displayName.trim() }
             : {}),
           assignSelfAsAdmin,
+          ...(assignSelfAsAdmin
+            ? {
+                ...(adminBlock.trim().length > 0
+                  ? { adminBlock: adminBlock.trim() }
+                  : {}),
+                ...(adminUnit.trim().length > 0
+                  ? { adminUnit: adminUnit.trim() }
+                  : {}),
+                ...(adminWhatsapp.trim().length > 0
+                  ? { adminWhatsapp: adminWhatsapp.trim() }
+                  : {}),
+              }
+            : {}),
         }),
       });
 
@@ -356,6 +374,70 @@ export function SuperAdminCondominiumsPanel({
           />
           <span>Me vincular automaticamente como Admin aprovado</span>
         </label>
+
+        {assignSelfAsAdmin ? (
+          <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label
+                  htmlFor="admin-block"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  Bloco / Torre
+                </label>
+                <input
+                  id="admin-block"
+                  type="text"
+                  maxLength={40}
+                  value={adminBlock}
+                  onChange={(e) => setAdminBlock(e.target.value)}
+                  placeholder="Administração"
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label
+                  htmlFor="admin-unit"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  Unidade / Sala
+                </label>
+                <input
+                  id="admin-unit"
+                  type="text"
+                  maxLength={40}
+                  value={adminUnit}
+                  onChange={(e) => setAdminUnit(e.target.value)}
+                  placeholder="001"
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label
+                htmlFor="admin-whatsapp"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                {hasWhatsapp
+                  ? "Seu WhatsApp (opcional para atualizar)"
+                  : "Seu WhatsApp com DDD (obrigatório)"}
+              </label>
+              <input
+                id="admin-whatsapp"
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel"
+                required={!hasWhatsapp}
+                value={adminWhatsapp}
+                onChange={(e) => setAdminWhatsapp(e.target.value)}
+                placeholder="Ex: (11) 98765-4321"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+              />
+            </div>
+          </div>
+        ) : null}
 
         <button
           type="submit"

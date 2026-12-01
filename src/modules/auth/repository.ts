@@ -18,6 +18,13 @@ export interface AuthRepository {
     email: string;
     fullName: string;
     passwordHash: string;
+    whatsappEncrypted: string;
+    whatsappMasked: string;
+  }): Promise<AuthUserRecord>;
+  updateUserWhatsapp(input: {
+    userId: string;
+    whatsappEncrypted: string;
+    whatsappMasked: string;
   }): Promise<AuthUserRecord>;
   upsertGoogleUser(input: {
     googleId: string;
@@ -148,6 +155,19 @@ export function createAuthRepository(db?: PrismaClient): AuthRepository {
           email: input.email,
           fullName: input.fullName,
           passwordHash: input.passwordHash,
+          whatsappEncrypted: input.whatsappEncrypted,
+          whatsappMasked: input.whatsappMasked,
+        },
+        select: userWithMembershipsSelect,
+      });
+      return mapAuthUserRecord(record);
+    },
+    async updateUserWhatsapp(input) {
+      const record = await prisma.user.update({
+        where: { id: input.userId },
+        data: {
+          whatsappEncrypted: input.whatsappEncrypted,
+          whatsappMasked: input.whatsappMasked,
         },
         select: userWithMembershipsSelect,
       });

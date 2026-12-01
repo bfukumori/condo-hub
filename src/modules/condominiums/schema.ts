@@ -40,6 +40,14 @@ export const createCondominiumInputSchema = z.object({
     .optional(),
   displayName: z.string().trim().min(1).max(80).optional(),
   assignSelfAsAdmin: z.boolean().default(true),
+  adminBlock: z.string().trim().min(1).max(40).optional(),
+  adminUnit: z.string().trim().min(1).max(40).optional(),
+  adminWhatsapp: z
+    .string()
+    .trim()
+    .min(10, "Informe um WhatsApp válido com DDD.")
+    .max(25, "Número de WhatsApp muito longo.")
+    .optional(),
 });
 
 export const updateCondominiumInputSchema = z.object({

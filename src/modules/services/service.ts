@@ -1,5 +1,8 @@
 import { AppError } from "@/shared/http/errors";
-import type { ApprovedMembershipContext } from "@/shared/security/guards";
+import {
+  type ApprovedMembershipContext,
+  assertActorHasWhatsapp,
+} from "@/shared/security/guards";
 import {
   createServicesRepository,
   type ServicesRepository,
@@ -20,6 +23,7 @@ export function createServicesService(repo?: ServicesRepository) {
       actor: ApprovedMembershipContext;
       input: unknown;
     }): Promise<ServicePostDto> {
+      assertActorHasWhatsapp(params.actor);
       const parsed = createServicePostInputSchema.parse(params.input);
 
       return getRepo().create({

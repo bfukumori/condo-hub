@@ -1,6 +1,6 @@
 "use client";
 
-import { Eye, EyeOff, Lock, Mail, User } from "lucide-react";
+import { Eye, EyeOff, Lock, Mail, Phone, User } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type SubmitEvent, useState } from "react";
 
@@ -26,6 +26,7 @@ export function AuthForm({
   const router = useRouter();
   const [mode, setMode] = useState<"login" | "register">("login");
   const [fullName, setFullName] = useState("");
+  const [whatsapp, setWhatsapp] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -46,7 +47,9 @@ export function AuthForm({
     const endpoint =
       mode === "login" ? "/api/auth/login" : "/api/auth/register";
     const payload =
-      mode === "login" ? { email, password } : { fullName, email, password };
+      mode === "login"
+        ? { email, password }
+        : { fullName, email, password, whatsapp };
 
     try {
       const response = await fetch(endpoint, {
@@ -158,33 +161,67 @@ export function AuthForm({
 
       <form onSubmit={handleSubmit} className="space-y-4">
         {mode === "register" ? (
-          <div className="space-y-1.5">
-            <label
-              htmlFor="full-name"
-              className="block text-sm font-medium text-slate-700"
-            >
-              Nome completo
-            </label>
-            <div className="relative">
-              <User
-                className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400"
-                aria-hidden="true"
-              />
-              <input
-                id="full-name"
-                name="fullName"
-                type="text"
-                autoComplete="name"
-                enterKeyHint="next"
-                required
-                minLength={2}
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                placeholder="Ex: Maria Oliveira"
-                className="w-full rounded-xl border border-slate-200 bg-white py-3 pr-3.5 pl-10 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
-              />
+          <>
+            <div className="space-y-1.5">
+              <label
+                htmlFor="full-name"
+                className="block text-sm font-medium text-slate-700"
+              >
+                Nome completo
+              </label>
+              <div className="relative">
+                <User
+                  className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400"
+                  aria-hidden="true"
+                />
+                <input
+                  id="full-name"
+                  name="fullName"
+                  type="text"
+                  autoComplete="name"
+                  enterKeyHint="next"
+                  required
+                  minLength={2}
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  placeholder="Ex: Maria Oliveira"
+                  className="w-full rounded-xl border border-slate-200 bg-white py-3 pr-3.5 pl-10 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                />
+              </div>
             </div>
-          </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="auth-whatsapp"
+                className="block text-sm font-medium text-slate-700"
+              >
+                WhatsApp (com DDD)
+              </label>
+              <div className="relative">
+                <Phone
+                  className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400"
+                  aria-hidden="true"
+                />
+                <input
+                  id="auth-whatsapp"
+                  name="whatsapp"
+                  type="tel"
+                  inputMode="tel"
+                  autoComplete="tel"
+                  enterKeyHint="next"
+                  required
+                  value={whatsapp}
+                  onChange={(e) => setWhatsapp(e.target.value)}
+                  placeholder="Ex: (11) 98765-4321"
+                  className="w-full rounded-xl border border-slate-200 bg-white py-3 pr-3.5 pl-10 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                />
+              </div>
+              <p className="text-xs text-slate-500">
+                Armazenado criptografado e exibido mascarado até você aceitar um
+                contato.
+              </p>
+            </div>
+          </>
         ) : null}
 
         <div className="space-y-1.5">

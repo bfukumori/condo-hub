@@ -1,7 +1,8 @@
 import { AppError } from "@/shared/http/errors";
-import type {
-  ApprovedMembershipContext,
-  CondominiumAdminContext,
+import {
+  type ApprovedMembershipContext,
+  assertActorHasWhatsapp,
+  type CondominiumAdminContext,
 } from "@/shared/security/guards";
 import { deleteR2ObjectByPublicUrl } from "@/shared/storage/r2";
 import { createGarageRepository, type GarageRepository } from "./repository";
@@ -76,6 +77,7 @@ export function createGarageService(repo?: GarageRepository) {
       actor: ApprovedMembershipContext;
       input: unknown;
     }): Promise<GarageListingDto> {
+      assertActorHasWhatsapp(params.actor);
       const parsed = createGarageListingInputSchema.parse(params.input);
       const repository = getRepo();
 
