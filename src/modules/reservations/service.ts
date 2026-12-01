@@ -42,7 +42,7 @@ export function createReservationsService(
       return getRepo().updateAtomicReservationStatus({
         reservationId: params.reservationId,
         condominiumId: params.actor.condominiumId,
-        ownerId: params.actor.user.id,
+        actorUserId: params.actor.user.id,
         action: parsed.action,
         completeListing: parsed.completeListing,
       });

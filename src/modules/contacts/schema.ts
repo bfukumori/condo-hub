@@ -4,13 +4,14 @@ export const CONTACT_TARGET_TYPES = [
   "GARAGE",
   "CLASSIFIED",
   "SERVICE",
+  "RESERVATION",
 ] as const;
 
 export type ContactTargetType = (typeof CONTACT_TARGET_TYPES)[number];
 
 export const createWhatsappLinkInputSchema = z.object({
   targetType: z.enum(CONTACT_TARGET_TYPES),
-  targetId: z.uuid("Identificador do anúncio inválido."),
+  targetId: z.uuid("Identificador inválido."),
 });
 
 export type CreateWhatsappLinkInput = z.infer<

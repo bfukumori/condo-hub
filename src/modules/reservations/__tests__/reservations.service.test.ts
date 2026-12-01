@@ -189,7 +189,7 @@ function createFakeReservationsRepo() {
     async updateAtomicReservationStatus({
       reservationId,
       condominiumId,
-      ownerId,
+      actorUserId,
       action,
       completeListing,
     }) {
@@ -199,7 +199,14 @@ function createFakeReservationsRepo() {
       if (!reservation) {
         throw new AppError("RESERVATION_NOT_FOUND", 404, "Não encontrada.");
       }
-      if (reservation.ownerId !== ownerId) {
+
+      const isOwner = reservation.ownerId === actorUserId;
+      const isRequester = reservation.requesterId === actorUserId;
+
+      if (action === "CONFIRM" && !isOwner) {
+        throw new AppError("FORBIDDEN", 403, "Sem permissão.");
+      }
+      if (action === "CANCEL" && !isOwner && !isRequester) {
         throw new AppError("FORBIDDEN", 403, "Sem permissão.");
       }
       if (reservation.status === "CANCELLED") {
@@ -216,6 +223,13 @@ function createFakeReservationsRepo() {
       );
 
       if (action === "CANCEL") {
+        if (!isOwner && listing?.status === "CLOSED") {
+          throw new AppError(
+            "RESERVATION_ALREADY_CLOSED",
+            409,
+            "Já concluída.",
+          );
+        }
         reservation.status = "CANCELLED";
         if (listing && listing.status === "RESERVED") {
           listing.status = "AVAILABLE";
@@ -292,12 +306,20 @@ describe("reservations service", () => {
     expect(first.status).toBe("PENDING_OWNER");
     expect(listings[0]?.status).toBe("RESERVED");
 
-    // Non-owner cannot cancel
+    // Unrelated third-party resident cannot cancel, and requester cannot confirm
+    await expect(
+      service.reviewReservation({
+        actor: residentB,
+        reservationId: first.id,
+        input: { action: "CANCEL" },
+      }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
+
     await expect(
       service.reviewReservation({
         actor: residentA,
         reservationId: first.id,
-        input: { action: "CANCEL" },
+        input: { action: "CONFIRM" },
       }),
     ).rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
 
@@ -401,5 +423,53 @@ describe("reservations service", () => {
     expect(listings.find((l) => l.id === garageOfferId)?.status).toBe(
       "AVAILABLE",
     );
+  });
+
+  it("allows requester to cancel own reservation and blocks cancelling after owner closes item", async () => {
+    const { listings, repository } = createFakeReservationsRepo();
+    const service = createReservationsService(repository, () => validNow);
+
+    const owner = makeActor("owner-1", "condo-1");
+    const residentA = makeActor("resident-a", "condo-1");
+    const residentB = makeActor("resident-b", "condo-1");
+    const garageOfferId = "33333333-3333-4333-8333-333333333333";
+
+    const first = await service.createReservation({
+      actor: residentA,
+      input: { targetType: "GARAGE", targetId: garageOfferId },
+    });
+    expect(first.status).toBe("PENDING_OWNER");
+
+    const cancelledByRequester = await service.reviewReservation({
+      actor: residentA,
+      reservationId: first.id,
+      input: { action: "CANCEL" },
+    });
+    expect(cancelledByRequester.status).toBe("CANCELLED");
+    expect(cancelledByRequester.targetStatus).toBe("AVAILABLE");
+    expect(listings.find((l) => l.id === garageOfferId)?.status).toBe(
+      "AVAILABLE",
+    );
+
+    const second = await service.createReservation({
+      actor: residentB,
+      input: { targetType: "GARAGE", targetId: garageOfferId },
+    });
+    await service.reviewReservation({
+      actor: owner,
+      reservationId: second.id,
+      input: { action: "CONFIRM", completeListing: true },
+    });
+
+    await expect(
+      service.reviewReservation({
+        actor: residentB,
+        reservationId: second.id,
+        input: { action: "CANCEL" },
+      }),
+    ).rejects.toMatchObject({
+      code: "RESERVATION_ALREADY_CLOSED",
+      statusCode: 409,
+    });
   });
 });

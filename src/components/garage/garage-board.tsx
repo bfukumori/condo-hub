@@ -6,6 +6,7 @@ import {
   Map as MapIcon,
   MessageCircle,
   Plus,
+  X,
 } from "lucide-react";
 import { useState } from "react";
 import {
@@ -13,7 +14,10 @@ import {
   type WhatsAppContactTarget,
 } from "@/components/contacts/whatsapp-contact-sheet";
 import { ToastBanner } from "@/components/ui/toast-banner";
-import type { GarageListingType } from "@/generated/prisma/client";
+import type {
+  GarageListingType,
+  ReservationStatus,
+} from "@/generated/prisma/client";
 import type { GarageListingDto, GarageMapDto } from "@/modules/garage/schema";
 import type { ReservationDetailDto } from "@/modules/reservations/schema";
 import { CreateGarageListingDialog } from "./create-garage-listing-dialog";
@@ -65,12 +69,14 @@ export function GarageBoard({
   initialOutgoingReservations: ReservationDetailDto[];
 }) {
   const [listings, setListings] = useState<GarageListingDto[]>(initialListings);
-  const [reservedIds, setReservedIds] = useState<Set<string>>(
+  const [myReservationsByTargetId, setMyReservationsByTargetId] = useState<
+    Map<string, { id: string; status: ReservationStatus }>
+  >(
     () =>
-      new Set(
+      new Map(
         initialOutgoingReservations
           .filter((r) => r.targetType === "GARAGE" && r.status !== "CANCELLED")
-          .map((r) => r.targetId),
+          .map((r) => [r.targetId, { id: r.id, status: r.status }]),
       ),
   );
   const [viewMode, setViewMode] = useState<ViewMode>(
@@ -87,6 +93,7 @@ export function GarageBoard({
   const [contactTarget, setContactTarget] =
     useState<WhatsAppContactTarget | null>(null);
   const [reservingId, setReservingId] = useState<string | null>(null);
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -126,6 +133,7 @@ export function GarageBoard({
       });
 
       const body = (await response.json().catch(() => ({}))) as {
+        reservation?: ReservationDetailDto;
         error?: { message?: string };
       };
 
@@ -141,7 +149,17 @@ export function GarageBoard({
           item.id === listing.id ? { ...item, status: "RESERVED" } : item,
         ),
       );
-      setReservedIds((prev) => new Set(prev).add(listing.id));
+      if (body.reservation) {
+        const createdReservation = body.reservation;
+        setMyReservationsByTargetId((prev) => {
+          const next = new Map(prev);
+          next.set(listing.id, {
+            id: createdReservation.id,
+            status: createdReservation.status,
+          });
+          return next;
+        });
+      }
       setFeedback(
         `Interesse registrado em "${listing.title}". Acompanhe em Perfil.`,
       );
@@ -152,9 +170,57 @@ export function GarageBoard({
     }
   }
 
+  async function handleCancelReservation(listing: GarageListingDto) {
+    const myReservation = myReservationsByTargetId.get(listing.id);
+    if (!myReservation) {
+      return;
+    }
+
+    setCancellingId(listing.id);
+    setErrorMessage(null);
+    setFeedback(null);
+
+    try {
+      const response = await fetch(`/api/reservations/${myReservation.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "CANCEL" }),
+      });
+
+      const body = (await response.json().catch(() => ({}))) as {
+        reservation?: ReservationDetailDto;
+        error?: { message?: string };
+      };
+
+      if (!response.ok || !body.reservation) {
+        setErrorMessage(
+          body.error?.message ?? "Não foi possível cancelar a reserva.",
+        );
+        return;
+      }
+
+      const nextStatus = body.reservation.targetStatus;
+      setListings((prev) =>
+        prev.map((item) =>
+          item.id === listing.id ? { ...item, status: nextStatus } : item,
+        ),
+      );
+      setMyReservationsByTargetId((prev) => {
+        const next = new Map(prev);
+        next.delete(listing.id);
+        return next;
+      });
+      setFeedback(`Reserva de "${listing.title}" cancelada.`);
+    } catch {
+      setErrorMessage("Erro de conexão ao cancelar reserva.");
+    } finally {
+      setCancellingId(null);
+    }
+  }
+
   function renderListingCard(listing: GarageListingDto) {
     const isOwner = listing.authorId === currentUserId;
-    const isReservedByMe = reservedIds.has(listing.id);
+    const myReservation = myReservationsByTargetId.get(listing.id);
     const isRequest = listing.type === "REQUEST";
 
     return (
@@ -249,11 +315,30 @@ export function GarageBoard({
                   ? "Reservando..."
                   : "Tenho interesse / Reservar"}
               </button>
+            ) : myReservation ? (
+              <div className="space-y-2">
+                <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-center text-xs font-semibold text-amber-800">
+                  {myReservation.status === "CONFIRMED"
+                    ? "Você reservou esta vaga (confirmada pelo anunciante)"
+                    : "Você reservou esta vaga (aguardando anunciante)"}
+                </div>
+                <button
+                  type="button"
+                  disabled={cancellingId === listing.id}
+                  onClick={() => handleCancelReservation(listing)}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-100 disabled:opacity-60"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>
+                    {cancellingId === listing.id
+                      ? "Cancelando..."
+                      : "Cancelar reserva"}
+                  </span>
+                </button>
+              </div>
             ) : (
               <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-center text-xs font-semibold text-amber-800">
-                {isReservedByMe
-                  ? "Você reservou esta vaga (aguardando anunciante)"
-                  : "Vaga reservada por outro morador"}
+                Vaga reservada por outro morador
               </div>
             )}
 

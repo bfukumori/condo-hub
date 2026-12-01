@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 import type { ApprovedMembershipContext } from "@/shared/security/guards";
 import { createRateLimiter } from "@/shared/security/rate-limit";
 import { encryptWhatsapp, maskWhatsapp } from "@/shared/security/whatsapp";
-import type { ContactsRepository, ContactTargetRecord } from "../repository";
+import type {
+  ContactsRepository,
+  ContactTargetRecord,
+  ReservationContactRecord,
+} from "../repository";
 import type { ContactAuditLogEntry } from "../schema";
 import { createContactsService } from "../service";
 
@@ -61,6 +65,53 @@ function createFakeContactsRepo() {
     },
   ];
 
+  const ownerPhone = "11987654321";
+  const requesterPhone = "11977776666";
+  const reservations: ReservationContactRecord[] = [
+    {
+      reservationId: "33333333-3333-4333-8333-333333333333",
+      condominiumId: "condo-a",
+      status: "PENDING_OWNER",
+      title: "Bicicleta Aro 29",
+      ownerId: "author-1",
+      ownerFirstName: "Mariana",
+      ownerWhatsappEncrypted: encryptWhatsapp(ownerPhone, TEST_HEX_KEY),
+      ownerWhatsappMasked: maskWhatsapp(ownerPhone),
+      requesterId: "req-1",
+      requesterFirstName: "Carlos",
+      requesterWhatsappEncrypted: encryptWhatsapp(requesterPhone, TEST_HEX_KEY),
+      requesterWhatsappMasked: maskWhatsapp(requesterPhone),
+    },
+    {
+      reservationId: "44444444-4444-4444-8444-444444444444",
+      condominiumId: "condo-a",
+      status: "CANCELLED",
+      title: "Vaga Subsolo 1",
+      ownerId: "author-1",
+      ownerFirstName: "Mariana",
+      ownerWhatsappEncrypted: encryptWhatsapp(ownerPhone, TEST_HEX_KEY),
+      ownerWhatsappMasked: maskWhatsapp(ownerPhone),
+      requesterId: "req-1",
+      requesterFirstName: "Carlos",
+      requesterWhatsappEncrypted: encryptWhatsapp(requesterPhone, TEST_HEX_KEY),
+      requesterWhatsappMasked: maskWhatsapp(requesterPhone),
+    },
+    {
+      reservationId: "55555555-5555-4555-8555-555555555555",
+      condominiumId: "condo-a",
+      status: "CONFIRMED",
+      title: "Mesa Dobrável",
+      ownerId: "author-1",
+      ownerFirstName: "Mariana",
+      ownerWhatsappEncrypted: encryptWhatsapp(ownerPhone, TEST_HEX_KEY),
+      ownerWhatsappMasked: maskWhatsapp(ownerPhone),
+      requesterId: "req-no-wa",
+      requesterFirstName: "SemZap",
+      requesterWhatsappEncrypted: "",
+      requesterWhatsappMasked: "",
+    },
+  ];
+
   const repo: ContactsRepository = {
     async findContactTargetInCondominium({
       targetType,
@@ -76,9 +127,21 @@ function createFakeContactsRepo() {
         ) ?? null
       );
     },
+    async findReservationContactInCondominium({
+      reservationId,
+      condominiumId,
+    }) {
+      return (
+        reservations.find(
+          (r) =>
+            r.reservationId === reservationId &&
+            r.condominiumId === condominiumId,
+        ) ?? null
+      );
+    },
   };
 
-  return { repo, rawPhone };
+  return { repo, rawPhone, requesterPhone };
 }
 
 describe("contacts WhatsApp link service", () => {
@@ -195,5 +258,120 @@ describe("contacts WhatsApp link service", () => {
       input: payload,
     });
     expect(okUser2.whatsappUrl).toContain("https://wa.me/55");
+  });
+
+  it("allows advertiser and requester to generate bidirectional WhatsApp links for active reservations", async () => {
+    const { repo, rawPhone, requesterPhone } = createFakeContactsRepo();
+    const auditLogs: ContactAuditLogEntry[] = [];
+    const service = createContactsService({
+      repo,
+      rateLimiter: createRateLimiter({ windowMs: 60_000, maxRequests: 10 }),
+      encryptionKey: TEST_HEX_KEY,
+      auditLogger: (entry) => auditLogs.push(entry),
+      nowFn: () => new Date("2026-06-01T10:00:00Z"),
+    });
+
+    const owner = makeActor({ userId: "author-1", condominiumId: "condo-a" });
+    const requester = makeActor({ userId: "req-1", condominiumId: "condo-a" });
+    const reservationId = "33333333-3333-4333-8333-333333333333";
+
+    const ownerToRequester = await service.generateWhatsappLink({
+      actor: owner,
+      input: { targetType: "RESERVATION", targetId: reservationId },
+    });
+    expect(ownerToRequester.recipientFirstName).toBe("Carlos");
+    expect(ownerToRequester.whatsappMasked).toBe("(11) 9****-**66");
+    expect(ownerToRequester.whatsappUrl).toBe(
+      `https://wa.me/55${requesterPhone}?text=${encodeURIComponent(
+        "Olá Carlos! Vi sua reserva no meu anúncio 'Bicicleta Aro 29' no app do condomínio.",
+      )}`,
+    );
+
+    const requesterToOwner = await service.generateWhatsappLink({
+      actor: requester,
+      input: { targetType: "RESERVATION", targetId: reservationId },
+    });
+    expect(requesterToOwner.recipientFirstName).toBe("Mariana");
+    expect(requesterToOwner.whatsappMasked).toBe("(11) 9****-**21");
+    expect(requesterToOwner.whatsappUrl).toBe(
+      `https://wa.me/55${rawPhone}?text=${encodeURIComponent(
+        "Olá Mariana! Sobre minha reserva no seu anúncio 'Bicicleta Aro 29' no app do condomínio.",
+      )}`,
+    );
+
+    expect(auditLogs).toHaveLength(2);
+    const serialized = JSON.stringify(auditLogs);
+    expect(serialized).not.toContain(requesterPhone);
+    expect(serialized).not.toContain(rawPhone);
+    expect(serialized).not.toContain("v1:");
+  });
+
+  it("blocks non-participants, cross-tenant, cancelled, and missing-WhatsApp reservation contacts", async () => {
+    const { repo } = createFakeContactsRepo();
+    const service = createContactsService({
+      repo,
+      rateLimiter: createRateLimiter({ windowMs: 60_000, maxRequests: 10 }),
+      encryptionKey: TEST_HEX_KEY,
+      auditLogger: () => {},
+    });
+
+    const owner = makeActor({ userId: "author-1", condominiumId: "condo-a" });
+    const bystander = makeActor({
+      userId: "other-user",
+      condominiumId: "condo-a",
+    });
+    const otherCondoUser = makeActor({
+      userId: "author-1",
+      condominiumId: "condo-b",
+    });
+
+    await expect(
+      service.generateWhatsappLink({
+        actor: bystander,
+        input: {
+          targetType: "RESERVATION",
+          targetId: "33333333-3333-4333-8333-333333333333",
+        },
+      }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
+
+    await expect(
+      service.generateWhatsappLink({
+        actor: otherCondoUser,
+        input: {
+          targetType: "RESERVATION",
+          targetId: "33333333-3333-4333-8333-333333333333",
+        },
+      }),
+    ).rejects.toMatchObject({
+      code: "CONTACT_TARGET_NOT_FOUND",
+      statusCode: 404,
+    });
+
+    await expect(
+      service.generateWhatsappLink({
+        actor: owner,
+        input: {
+          targetType: "RESERVATION",
+          targetId: "44444444-4444-4444-8444-444444444444",
+        },
+      }),
+    ).rejects.toMatchObject({
+      code: "RESERVATION_CANCELLED",
+      statusCode: 409,
+    });
+
+    await expect(
+      service.generateWhatsappLink({
+        actor: owner,
+        input: {
+          targetType: "RESERVATION",
+          targetId: "55555555-5555-4555-8555-555555555555",
+        },
+      }),
+    ).rejects.toMatchObject({
+      code: "WHATSAPP_UNAVAILABLE",
+      statusCode: 404,
+    });
   });
 });

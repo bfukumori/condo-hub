@@ -8,6 +8,7 @@ import {
   Plus,
   Search,
   ShoppingBag,
+  X,
 } from "lucide-react";
 import Image from "next/image";
 import { useState } from "react";
@@ -16,6 +17,7 @@ import {
   type WhatsAppContactTarget,
 } from "@/components/contacts/whatsapp-contact-sheet";
 import { ToastBanner } from "@/components/ui/toast-banner";
+import type { ReservationStatus } from "@/generated/prisma/client";
 import type { ClassifiedItemDto } from "@/modules/classifieds/schema";
 import type { ReservationDetailDto } from "@/modules/reservations/schema";
 import { CreateClassifiedDialog } from "./create-classified-dialog";
@@ -89,14 +91,16 @@ export function ClassifiedsBoard({
   initialOutgoingReservations: ReservationDetailDto[];
 }) {
   const [items, setItems] = useState<ClassifiedItemDto[]>(initialItems);
-  const [reservedIds, setReservedIds] = useState<Set<string>>(
+  const [myReservationsByTargetId, setMyReservationsByTargetId] = useState<
+    Map<string, { id: string; status: ReservationStatus }>
+  >(
     () =>
-      new Set(
+      new Map(
         initialOutgoingReservations
           .filter(
             (r) => r.targetType === "CLASSIFIED" && r.status !== "CANCELLED",
           )
-          .map((r) => r.targetId),
+          .map((r) => [r.targetId, { id: r.id, status: r.status }]),
       ),
   );
   const [kindFilter, setKindFilter] = useState<KindFilter>("ALL");
@@ -105,6 +109,7 @@ export function ClassifiedsBoard({
   const [contactTarget, setContactTarget] =
     useState<WhatsAppContactTarget | null>(null);
   const [reservingId, setReservingId] = useState<string | null>(null);
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -138,6 +143,7 @@ export function ClassifiedsBoard({
       });
 
       const body = (await response.json().catch(() => ({}))) as {
+        reservation?: ReservationDetailDto;
         error?: { message?: string };
       };
 
@@ -153,7 +159,17 @@ export function ClassifiedsBoard({
           current.id === item.id ? { ...current, status: "RESERVED" } : current,
         ),
       );
-      setReservedIds((prev) => new Set(prev).add(item.id));
+      if (body.reservation) {
+        const createdReservation = body.reservation;
+        setMyReservationsByTargetId((prev) => {
+          const next = new Map(prev);
+          next.set(item.id, {
+            id: createdReservation.id,
+            status: createdReservation.status,
+          });
+          return next;
+        });
+      }
       setFeedback(
         `Interesse registrado em "${item.title}". Acompanhe em Perfil > Minhas Reservas.`,
       );
@@ -161,6 +177,54 @@ export function ClassifiedsBoard({
       setErrorMessage("Erro de conexão ao registrar interesse.");
     } finally {
       setReservingId(null);
+    }
+  }
+
+  async function handleCancelReservation(item: ClassifiedItemDto) {
+    const myReservation = myReservationsByTargetId.get(item.id);
+    if (!myReservation) {
+      return;
+    }
+
+    setCancellingId(item.id);
+    setErrorMessage(null);
+    setFeedback(null);
+
+    try {
+      const response = await fetch(`/api/reservations/${myReservation.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "CANCEL" }),
+      });
+
+      const body = (await response.json().catch(() => ({}))) as {
+        reservation?: ReservationDetailDto;
+        error?: { message?: string };
+      };
+
+      if (!response.ok || !body.reservation) {
+        setErrorMessage(
+          body.error?.message ?? "Não foi possível cancelar a reserva.",
+        );
+        return;
+      }
+
+      const nextStatus = body.reservation.targetStatus;
+      setItems((prev) =>
+        prev.map((current) =>
+          current.id === item.id ? { ...current, status: nextStatus } : current,
+        ),
+      );
+      setMyReservationsByTargetId((prev) => {
+        const next = new Map(prev);
+        next.delete(item.id);
+        return next;
+      });
+      setFeedback(`Reserva de "${item.title}" cancelada.`);
+    } catch {
+      setErrorMessage("Erro de conexão ao cancelar reserva.");
+    } finally {
+      setCancellingId(null);
     }
   }
 
@@ -265,7 +329,7 @@ export function ClassifiedsBoard({
         <ul className="space-y-4">
           {visibleItems.map((item) => {
             const isOwner = item.authorId === currentUserId;
-            const isReservedByMe = reservedIds.has(item.id);
+            const myReservation = myReservationsByTargetId.get(item.id);
             const daysRemaining = getDaysRemaining(item.expiresAt);
 
             return (
@@ -352,11 +416,30 @@ export function ClassifiedsBoard({
                           ? "Reservando..."
                           : "Tenho interesse / Reservar"}
                       </button>
+                    ) : myReservation ? (
+                      <div className="space-y-2">
+                        <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-center text-xs font-semibold text-amber-800">
+                          {myReservation.status === "CONFIRMED"
+                            ? "Você reservou este item (confirmado pelo anunciante)"
+                            : "Você reservou este item (aguardando anunciante)"}
+                        </div>
+                        <button
+                          type="button"
+                          disabled={cancellingId === item.id}
+                          onClick={() => handleCancelReservation(item)}
+                          className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-100 disabled:opacity-60"
+                        >
+                          <X className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>
+                            {cancellingId === item.id
+                              ? "Cancelando..."
+                              : "Cancelar reserva"}
+                          </span>
+                        </button>
+                      </div>
                     ) : (
                       <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-center text-xs font-semibold text-amber-800">
-                        {isReservedByMe
-                          ? "Você reservou este item (aguardando anunciante)"
-                          : "Item reservado por outro morador"}
+                        Item reservado por outro morador
                       </div>
                     )}
 

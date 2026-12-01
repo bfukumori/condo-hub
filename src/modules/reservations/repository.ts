@@ -23,7 +23,7 @@ export interface ReservationsRepository {
   updateAtomicReservationStatus(params: {
     reservationId: string;
     condominiumId: string;
-    ownerId: string;
+    actorUserId: string;
     action: "CONFIRM" | "CANCEL";
     completeListing: boolean;
   }): Promise<ReservationDetailDto>;
@@ -331,7 +331,7 @@ export function createReservationsRepository(
     async updateAtomicReservationStatus({
       reservationId,
       condominiumId,
-      ownerId,
+      actorUserId,
       action,
       completeListing,
     }) {
@@ -348,11 +348,22 @@ export function createReservationsRepository(
           );
         }
 
-        if (reservation.ownerId !== ownerId) {
+        const isOwner = reservation.ownerId === actorUserId;
+        const isRequester = reservation.requesterId === actorUserId;
+
+        if (action === "CONFIRM" && !isOwner) {
           throw new AppError(
             "FORBIDDEN",
             403,
-            "Apenas o anunciante pode atualizar esta reserva.",
+            "Apenas o anunciante pode confirmar esta reserva.",
+          );
+        }
+
+        if (action === "CANCEL" && !isOwner && !isRequester) {
+          throw new AppError(
+            "FORBIDDEN",
+            403,
+            "Você não tem permissão para cancelar esta reserva.",
           );
         }
 
@@ -365,6 +376,27 @@ export function createReservationsRepository(
         }
 
         if (action === "CANCEL") {
+          if (!isOwner) {
+            const target =
+              reservation.targetType === "CLASSIFIED"
+                ? await tx.classifiedItem.findFirst({
+                    where: { id: reservation.targetId, condominiumId },
+                    select: { status: true },
+                  })
+                : await tx.garageListing.findFirst({
+                    where: { id: reservation.targetId, condominiumId },
+                    select: { status: true },
+                  });
+
+            if (target?.status === "CLOSED") {
+              throw new AppError(
+                "RESERVATION_ALREADY_CLOSED",
+                409,
+                "Esta reserva já foi concluída e não pode ser cancelada.",
+              );
+            }
+          }
+
           const cancelled = await tx.reservation.update({
             where: { id: reservation.id },
             data: { status: "CANCELLED" },
