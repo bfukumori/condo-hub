@@ -1,4 +1,7 @@
-import { compressImageFile } from "./image-compression";
+import {
+  type CompressedImageResult,
+  compressImageFile,
+} from "./image-compression";
 
 interface PresignResponse {
   uploadUrl: string;
@@ -17,13 +20,10 @@ export interface UploadedPhotoResult {
   compressedBytes: number;
 }
 
-async function uploadScopedPhoto(
-  file: File,
+async function uploadCompressedScopedPhoto(
+  compressed: CompressedImageResult,
   scope: "classified" | "garage-map",
-  options: { maxWidth: number; quality: number },
 ): Promise<UploadedPhotoResult> {
-  const compressed = await compressImageFile(file, options);
-
   const presignRes = await fetch("/api/uploads/presign", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -64,6 +64,15 @@ async function uploadScopedPhoto(
   };
 }
 
+async function uploadScopedPhoto(
+  file: File,
+  scope: "classified" | "garage-map",
+  options: { maxWidth: number; quality: number },
+): Promise<UploadedPhotoResult> {
+  const compressed = await compressImageFile(file, options);
+  return uploadCompressedScopedPhoto(compressed, scope);
+}
+
 export function uploadClassifiedPhoto(
   file: File,
 ): Promise<UploadedPhotoResult> {
@@ -75,7 +84,13 @@ export function uploadClassifiedPhoto(
 
 export function uploadGarageMapPhoto(file: File): Promise<UploadedPhotoResult> {
   return uploadScopedPhoto(file, "garage-map", {
-    maxWidth: 1600,
-    quality: 0.85,
+    maxWidth: 2400,
+    quality: 0.88,
   });
+}
+
+export function uploadCompressedGarageMap(
+  compressed: CompressedImageResult,
+): Promise<UploadedPhotoResult> {
+  return uploadCompressedScopedPhoto(compressed, "garage-map");
 }

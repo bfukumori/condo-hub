@@ -1,9 +1,25 @@
 "use client";
 
-import { Loader2, MapPin, Trash2, Upload } from "lucide-react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  FileText,
+  Loader2,
+  MapPin,
+  Trash2,
+  Upload,
+} from "lucide-react";
 import Image from "next/image";
-import { type ChangeEvent, type SubmitEvent, useState } from "react";
-import { uploadGarageMapPhoto } from "@/lib/client/upload-image";
+import { type ChangeEvent, type SubmitEvent, useEffect, useState } from "react";
+import {
+  isPdfFile,
+  type RenderedPdfPageResult,
+  renderPdfPageToImage,
+} from "@/lib/client/pdf-to-image";
+import {
+  uploadCompressedGarageMap,
+  uploadGarageMapPhoto,
+} from "@/lib/client/upload-image";
 import type { GarageMapDto } from "@/modules/garage/schema";
 
 export function AdminGarageMapsPanel({
@@ -14,10 +30,31 @@ export function AdminGarageMapsPanel({
   const [maps, setMaps] = useState<GarageMapDto[]>(initialMaps);
   const [floorName, setFloorName] = useState("");
   const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [pendingPdfFile, setPendingPdfFile] = useState<File | null>(null);
+  const [pdfRendered, setPdfRendered] = useState<RenderedPdfPageResult | null>(
+    null,
+  );
+  const [pdfPreviewUrl, setPdfPreviewUrl] = useState<string | null>(null);
+  const [renderingPdf, setRenderingPdf] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (pdfPreviewUrl) {
+        URL.revokeObjectURL(pdfPreviewUrl);
+      }
+    };
+  }, [pdfPreviewUrl]);
+
+  function clearSelectedFile() {
+    setImageUrl(null);
+    setPendingPdfFile(null);
+    setPdfRendered(null);
+    setPdfPreviewUrl(null);
+  }
 
   async function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
@@ -25,8 +62,42 @@ export function AdminGarageMapsPanel({
       return;
     }
 
-    setUploading(true);
     setErrorMessage(null);
+    clearSelectedFile();
+
+    if (isPdfFile(file)) {
+      setRenderingPdf(true);
+      try {
+        const rendered = await renderPdfPageToImage(file, 1, {
+          maxDimension: 2400,
+          quality: 0.88,
+        });
+
+        if (rendered.numPages === 1) {
+          setRenderingPdf(false);
+          setUploading(true);
+          const uploaded = await uploadCompressedGarageMap(rendered.compressed);
+          setImageUrl(uploaded.publicUrl);
+        } else {
+          setPendingPdfFile(file);
+          setPdfRendered(rendered);
+          setPdfPreviewUrl(URL.createObjectURL(rendered.compressed.blob));
+        }
+      } catch (error) {
+        setErrorMessage(
+          error instanceof Error
+            ? error.message
+            : "Falha ao converter o PDF da planta.",
+        );
+      } finally {
+        setRenderingPdf(false);
+        setUploading(false);
+        event.target.value = "";
+      }
+      return;
+    }
+
+    setUploading(true);
     try {
       const result = await uploadGarageMapPhoto(file);
       setImageUrl(result.publicUrl);
@@ -42,20 +113,67 @@ export function AdminGarageMapsPanel({
     }
   }
 
+  async function handleChangePdfPage(nextPage: number) {
+    if (
+      !pendingPdfFile ||
+      !pdfRendered ||
+      nextPage < 1 ||
+      nextPage > pdfRendered.numPages ||
+      nextPage === pdfRendered.pageNumber
+    ) {
+      return;
+    }
+
+    setRenderingPdf(true);
+    setErrorMessage(null);
+    try {
+      const rendered = await renderPdfPageToImage(pendingPdfFile, nextPage, {
+        maxDimension: 2400,
+        quality: 0.88,
+      });
+      setPdfRendered(rendered);
+      setPdfPreviewUrl(URL.createObjectURL(rendered.compressed.blob));
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : "Não foi possível renderizar esta página do PDF.",
+      );
+    } finally {
+      setRenderingPdf(false);
+    }
+  }
+
   async function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!imageUrl) {
-      setErrorMessage("Envie a imagem da planta antes de salvar.");
+    if (!imageUrl && !pdfRendered) {
+      setErrorMessage("Envie a imagem ou PDF da planta antes de salvar.");
       return;
     }
 
     setSaving(true);
     setErrorMessage(null);
     try {
+      let finalImageUrl = imageUrl;
+      if (!finalImageUrl && pdfRendered) {
+        setUploading(true);
+        const uploaded = await uploadCompressedGarageMap(
+          pdfRendered.compressed,
+        );
+        finalImageUrl = uploaded.publicUrl;
+        setImageUrl(finalImageUrl);
+        setUploading(false);
+      }
+
+      if (!finalImageUrl) {
+        setErrorMessage("Envie a imagem ou PDF da planta antes de salvar.");
+        return;
+      }
+
       const response = await fetch("/api/admin/garage-maps", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ floorName, imageUrl }),
+        body: JSON.stringify({ floorName, imageUrl: finalImageUrl }),
       });
 
       const body = (await response.json().catch(() => ({}))) as {
@@ -73,10 +191,15 @@ export function AdminGarageMapsPanel({
       const created = body.map;
       setMaps((prev) => [...prev, created]);
       setFloorName("");
-      setImageUrl(null);
-    } catch {
-      setErrorMessage("Erro de conexão ao salvar planta.");
+      clearSelectedFile();
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : "Erro de conexão ao salvar planta.",
+      );
     } finally {
+      setUploading(false);
       setSaving(false);
     }
   }
@@ -105,6 +228,8 @@ export function AdminGarageMapsPanel({
       setBusyId(null);
     }
   }
+
+  const previewSrc = imageUrl ?? pdfPreviewUrl;
 
   return (
     <div className="space-y-4">
@@ -145,41 +270,118 @@ export function AdminGarageMapsPanel({
           />
         </div>
 
-        {imageUrl ? (
-          <div className="space-y-2">
+        {previewSrc ? (
+          <div className="space-y-2.5">
+            {pdfRendered && pdfRendered.numPages > 1 ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                  <FileText
+                    className="h-4 w-4 text-teal-700"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    Página {pdfRendered.pageNumber} de {pdfRendered.numPages}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={
+                      renderingPdf || saving || pdfRendered.pageNumber <= 1
+                    }
+                    onClick={() =>
+                      handleChangePdfPage(pdfRendered.pageNumber - 1)
+                    }
+                    aria-label="Página anterior do PDF"
+                    className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+                  >
+                    <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+                  </button>
+
+                  <select
+                    aria-label="Selecionar página do PDF"
+                    disabled={renderingPdf || saving}
+                    value={pdfRendered.pageNumber}
+                    onChange={(e) =>
+                      handleChangePdfPage(Number(e.target.value))
+                    }
+                    className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-800"
+                  >
+                    {Array.from(
+                      { length: pdfRendered.numPages },
+                      (_, idx) => idx + 1,
+                    ).map((page) => (
+                      <option key={page} value={page}>
+                        Página {page}
+                      </option>
+                    ))}
+                  </select>
+
+                  <button
+                    type="button"
+                    disabled={
+                      renderingPdf ||
+                      saving ||
+                      pdfRendered.pageNumber >= pdfRendered.numPages
+                    }
+                    onClick={() =>
+                      handleChangePdfPage(pdfRendered.pageNumber + 1)
+                    }
+                    aria-label="Próxima página do PDF"
+                    className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+                  >
+                    <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
             <div className="relative aspect-[16/10] w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
               <Image
-                src={imageUrl}
+                src={previewSrc}
                 alt="Prévia da planta enviada"
                 fill
                 unoptimized
                 className="object-contain"
               />
+              {renderingPdf ? (
+                <div className="absolute inset-0 flex items-center justify-center bg-white/75">
+                  <Loader2
+                    className="h-5 w-5 animate-spin text-teal-700"
+                    aria-hidden="true"
+                  />
+                </div>
+              ) : null}
             </div>
+
             <button
               type="button"
-              onClick={() => setImageUrl(null)}
-              className="text-xs font-semibold text-rose-600 hover:underline"
+              disabled={renderingPdf || uploading || saving}
+              onClick={clearSelectedFile}
+              className="text-xs font-semibold text-rose-600 hover:underline disabled:opacity-50"
             >
-              Trocar imagem da planta
+              Trocar arquivo da planta
             </button>
           </div>
         ) : (
           <label className="flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 py-6 text-slate-600 transition-colors hover:border-teal-600 hover:text-teal-700">
-            {uploading ? (
+            {uploading || renderingPdf ? (
               <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
             ) : (
               <Upload className="h-5 w-5" aria-hidden="true" />
             )}
             <span className="text-xs font-semibold">
-              {uploading
-                ? "Comprimindo e enviando..."
-                : "Enviar imagem da planta (JPEG, PNG ou WebP)"}
+              {renderingPdf
+                ? "Convertendo PDF..."
+                : uploading
+                  ? "Comprimindo e enviando..."
+                  : "Enviar planta (PDF, JPEG, PNG ou WebP)"}
             </span>
             <input
               type="file"
-              accept="image/jpeg,image/png,image/webp"
-              disabled={uploading}
+              accept="image/jpeg,image/png,image/webp,application/pdf,.pdf"
+              disabled={uploading || renderingPdf}
               onChange={handleFileChange}
               className="sr-only"
             />
@@ -188,7 +390,9 @@ export function AdminGarageMapsPanel({
 
         <button
           type="submit"
-          disabled={saving || uploading || !imageUrl}
+          disabled={
+            saving || uploading || renderingPdf || (!imageUrl && !pdfRendered)
+          }
           className="w-full rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-teal-800 disabled:opacity-50"
         >
           {saving ? "Salvando planta..." : "Salvar planta"}
