@@ -1,11 +1,13 @@
-import { ArrowRight, Building2 } from "lucide-react";
+import { Building2 } from "lucide-react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { LogoutButton } from "@/components/auth/logout-button";
 import { MobileFrame } from "@/components/layout/mobile-frame";
+import { InviteCodeForm } from "@/components/memberships/invite-code-form";
 import {
   createPrismaSecurityLoader,
+  isSuperAdminEmail,
   resolveActiveMembership,
 } from "@/shared/security/guards";
 import { getSessionFromCookies } from "@/shared/security/session";
@@ -51,25 +53,22 @@ async function HomeRouter() {
           </h1>
           <p className="text-sm leading-relaxed text-slate-600">
             Para acessar os murais de garagem, classificados e serviços, abra o
-            link de convite do seu condomínio.
+            link de convite enviado pelo síndico ou informe abaixo o código/link
+            do seu condomínio.
           </p>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-3">
-          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-            Condomínio de demonstração
-          </p>
-          <p className="text-sm font-semibold text-slate-900">
-            Residencial Aurora
-          </p>
+        <InviteCodeForm />
+
+        {isSuperAdminEmail(data.user.email) ? (
           <Link
-            href="/join/residencial-aurora"
-            className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-teal-800"
+            href="/super-admin"
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-teal-200 bg-teal-50 px-4 py-3 text-sm font-semibold text-teal-900 transition-colors hover:bg-teal-100"
           >
-            <span>Entrar no Residencial Aurora</span>
-            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            <Building2 className="h-4 w-4" aria-hidden="true" />
+            <span>Painel Super-Admin (Condomínios)</span>
           </Link>
-        </div>
+        ) : null}
       </div>
 
       <LogoutButton />
