@@ -38,5 +38,10 @@ initBotId({
       path: "/api/services",
       method: "POST",
     },
+    // Geração de URL pré-assinada de upload para R2 (previne abuso de armazenamento)
+    {
+      path: "/api/uploads/presign",
+      method: "POST",
+    },
   ],
 });
