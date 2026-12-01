@@ -6,20 +6,21 @@ import {
   FileText,
   Loader2,
   MapPin,
+  RotateCcw,
+  RotateCw,
   Trash2,
   Upload,
 } from "lucide-react";
 import Image from "next/image";
 import { type ChangeEvent, type SubmitEvent, useEffect, useState } from "react";
 import {
-  isPdfFile,
-  type RenderedPdfPageResult,
-  renderPdfPageToImage,
-} from "@/lib/client/pdf-to-image";
-import {
-  uploadCompressedGarageMap,
-  uploadGarageMapPhoto,
-} from "@/lib/client/upload-image";
+  type CompressedImageResult,
+  compressImageFile,
+  normalizeRotation,
+  type RotationDegrees,
+} from "@/lib/client/image-compression";
+import { isPdfFile, renderPdfPageToImage } from "@/lib/client/pdf-to-image";
+import { uploadCompressedGarageMap } from "@/lib/client/upload-image";
 import type { GarageMapDto } from "@/modules/garage/schema";
 
 export function AdminGarageMapsPanel({
@@ -29,31 +30,77 @@ export function AdminGarageMapsPanel({
 }) {
   const [maps, setMaps] = useState<GarageMapDto[]>(initialMaps);
   const [floorName, setFloorName] = useState("");
-  const [imageUrl, setImageUrl] = useState<string | null>(null);
-  const [pendingPdfFile, setPendingPdfFile] = useState<File | null>(null);
-  const [pdfRendered, setPdfRendered] = useState<RenderedPdfPageResult | null>(
-    null,
-  );
-  const [pdfPreviewUrl, setPdfPreviewUrl] = useState<string | null>(null);
-  const [renderingPdf, setRenderingPdf] = useState(false);
-  const [uploading, setUploading] = useState(false);
+  const [pendingFile, setPendingFile] = useState<File | null>(null);
+  const [renderedImage, setRenderedImage] =
+    useState<CompressedImageResult | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [rotation, setRotation] = useState<RotationDegrees>(0);
+  const [pdfPageNumber, setPdfPageNumber] = useState(1);
+  const [pdfNumPages, setPdfNumPages] = useState(0);
+  const [processingFile, setProcessingFile] = useState(false);
   const [saving, setSaving] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
     return () => {
-      if (pdfPreviewUrl) {
-        URL.revokeObjectURL(pdfPreviewUrl);
+      if (previewUrl) {
+        URL.revokeObjectURL(previewUrl);
       }
     };
-  }, [pdfPreviewUrl]);
+  }, [previewUrl]);
 
   function clearSelectedFile() {
-    setImageUrl(null);
-    setPendingPdfFile(null);
-    setPdfRendered(null);
-    setPdfPreviewUrl(null);
+    setPendingFile(null);
+    setRenderedImage(null);
+    setPreviewUrl(null);
+    setRotation(0);
+    setPdfPageNumber(1);
+    setPdfNumPages(0);
+  }
+
+  async function processFile(
+    file: File,
+    pageNumber: number,
+    nextRotation: RotationDegrees,
+  ) {
+    setProcessingFile(true);
+    setErrorMessage(null);
+    try {
+      if (isPdfFile(file)) {
+        const rendered = await renderPdfPageToImage(file, pageNumber, {
+          maxDimension: 2400,
+          quality: 0.88,
+          rotation: nextRotation,
+        });
+        setPendingFile(file);
+        setRenderedImage(rendered.compressed);
+        setPreviewUrl(URL.createObjectURL(rendered.compressed.blob));
+        setRotation(nextRotation);
+        setPdfPageNumber(rendered.pageNumber);
+        setPdfNumPages(rendered.numPages);
+      } else {
+        const compressed = await compressImageFile(file, {
+          maxWidth: 2400,
+          quality: 0.88,
+          rotation: nextRotation,
+        });
+        setPendingFile(file);
+        setRenderedImage(compressed);
+        setPreviewUrl(URL.createObjectURL(compressed.blob));
+        setRotation(nextRotation);
+        setPdfPageNumber(1);
+        setPdfNumPages(0);
+      }
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : "Falha ao processar o arquivo da planta.",
+      );
+    } finally {
+      setProcessingFile(false);
+    }
   }
 
   async function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
@@ -62,91 +109,36 @@ export function AdminGarageMapsPanel({
       return;
     }
 
-    setErrorMessage(null);
     clearSelectedFile();
-
-    if (isPdfFile(file)) {
-      setRenderingPdf(true);
-      try {
-        const rendered = await renderPdfPageToImage(file, 1, {
-          maxDimension: 2400,
-          quality: 0.88,
-        });
-
-        if (rendered.numPages === 1) {
-          setRenderingPdf(false);
-          setUploading(true);
-          const uploaded = await uploadCompressedGarageMap(rendered.compressed);
-          setImageUrl(uploaded.publicUrl);
-        } else {
-          setPendingPdfFile(file);
-          setPdfRendered(rendered);
-          setPdfPreviewUrl(URL.createObjectURL(rendered.compressed.blob));
-        }
-      } catch (error) {
-        setErrorMessage(
-          error instanceof Error
-            ? error.message
-            : "Falha ao converter o PDF da planta.",
-        );
-      } finally {
-        setRenderingPdf(false);
-        setUploading(false);
-        event.target.value = "";
-      }
-      return;
-    }
-
-    setUploading(true);
-    try {
-      const result = await uploadGarageMapPhoto(file);
-      setImageUrl(result.publicUrl);
-    } catch (error) {
-      setErrorMessage(
-        error instanceof Error
-          ? error.message
-          : "Falha ao enviar a planta da garagem.",
-      );
-    } finally {
-      setUploading(false);
-      event.target.value = "";
-    }
+    await processFile(file, 1, 0);
+    event.target.value = "";
   }
 
   async function handleChangePdfPage(nextPage: number) {
     if (
-      !pendingPdfFile ||
-      !pdfRendered ||
+      !pendingFile ||
+      pdfNumPages <= 1 ||
       nextPage < 1 ||
-      nextPage > pdfRendered.numPages ||
-      nextPage === pdfRendered.pageNumber
+      nextPage > pdfNumPages ||
+      nextPage === pdfPageNumber
     ) {
       return;
     }
 
-    setRenderingPdf(true);
-    setErrorMessage(null);
-    try {
-      const rendered = await renderPdfPageToImage(pendingPdfFile, nextPage, {
-        maxDimension: 2400,
-        quality: 0.88,
-      });
-      setPdfRendered(rendered);
-      setPdfPreviewUrl(URL.createObjectURL(rendered.compressed.blob));
-    } catch (error) {
-      setErrorMessage(
-        error instanceof Error
-          ? error.message
-          : "Não foi possível renderizar esta página do PDF.",
-      );
-    } finally {
-      setRenderingPdf(false);
+    await processFile(pendingFile, nextPage, rotation);
+  }
+
+  async function handleRotate(deltaDegrees: number) {
+    if (!pendingFile) {
+      return;
     }
+    const nextRotation = normalizeRotation(rotation + deltaDegrees);
+    await processFile(pendingFile, pdfPageNumber, nextRotation);
   }
 
   async function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!imageUrl && !pdfRendered) {
+    if (!renderedImage) {
       setErrorMessage("Envie a imagem ou PDF da planta antes de salvar.");
       return;
     }
@@ -154,26 +146,12 @@ export function AdminGarageMapsPanel({
     setSaving(true);
     setErrorMessage(null);
     try {
-      let finalImageUrl = imageUrl;
-      if (!finalImageUrl && pdfRendered) {
-        setUploading(true);
-        const uploaded = await uploadCompressedGarageMap(
-          pdfRendered.compressed,
-        );
-        finalImageUrl = uploaded.publicUrl;
-        setImageUrl(finalImageUrl);
-        setUploading(false);
-      }
-
-      if (!finalImageUrl) {
-        setErrorMessage("Envie a imagem ou PDF da planta antes de salvar.");
-        return;
-      }
+      const uploaded = await uploadCompressedGarageMap(renderedImage);
 
       const response = await fetch("/api/admin/garage-maps", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ floorName, imageUrl: finalImageUrl }),
+        body: JSON.stringify({ floorName, imageUrl: uploaded.publicUrl }),
       });
 
       const body = (await response.json().catch(() => ({}))) as {
@@ -199,7 +177,6 @@ export function AdminGarageMapsPanel({
           : "Erro de conexão ao salvar planta.",
       );
     } finally {
-      setUploading(false);
       setSaving(false);
     }
   }
@@ -228,8 +205,6 @@ export function AdminGarageMapsPanel({
       setBusyId(null);
     }
   }
-
-  const previewSrc = imageUrl ?? pdfPreviewUrl;
 
   return (
     <div className="space-y-4">
@@ -270,29 +245,42 @@ export function AdminGarageMapsPanel({
           />
         </div>
 
-        {previewSrc ? (
+        {previewUrl ? (
           <div className="space-y-2.5">
-            {pdfRendered && pdfRendered.numPages > 1 ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={processingFile || saving}
+                  onClick={() => handleRotate(-90)}
+                  aria-label="Girar planta 90° para a esquerda"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Girar -90°</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={processingFile || saving}
+                  onClick={() => handleRotate(90)}
+                  aria-label="Girar planta 90° para a direita"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+                >
+                  <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Girar +90°</span>
+                </button>
+              </div>
+
+              {pdfNumPages > 1 ? (
+                <div className="flex items-center gap-1.5">
                   <FileText
                     className="h-4 w-4 text-teal-700"
                     aria-hidden="true"
                   />
-                  <span>
-                    Página {pdfRendered.pageNumber} de {pdfRendered.numPages}
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    disabled={
-                      renderingPdf || saving || pdfRendered.pageNumber <= 1
-                    }
-                    onClick={() =>
-                      handleChangePdfPage(pdfRendered.pageNumber - 1)
-                    }
+                    disabled={processingFile || saving || pdfPageNumber <= 1}
+                    onClick={() => handleChangePdfPage(pdfPageNumber - 1)}
                     aria-label="Página anterior do PDF"
                     className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-700 hover:bg-slate-100 disabled:opacity-40"
                   >
@@ -301,19 +289,19 @@ export function AdminGarageMapsPanel({
 
                   <select
                     aria-label="Selecionar página do PDF"
-                    disabled={renderingPdf || saving}
-                    value={pdfRendered.pageNumber}
+                    disabled={processingFile || saving}
+                    value={pdfPageNumber}
                     onChange={(e) =>
                       handleChangePdfPage(Number(e.target.value))
                     }
                     className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-800"
                   >
                     {Array.from(
-                      { length: pdfRendered.numPages },
+                      { length: pdfNumPages },
                       (_, idx) => idx + 1,
                     ).map((page) => (
                       <option key={page} value={page}>
-                        Página {page}
+                        Página {page} de {pdfNumPages}
                       </option>
                     ))}
                   </select>
@@ -321,31 +309,27 @@ export function AdminGarageMapsPanel({
                   <button
                     type="button"
                     disabled={
-                      renderingPdf ||
-                      saving ||
-                      pdfRendered.pageNumber >= pdfRendered.numPages
+                      processingFile || saving || pdfPageNumber >= pdfNumPages
                     }
-                    onClick={() =>
-                      handleChangePdfPage(pdfRendered.pageNumber + 1)
-                    }
+                    onClick={() => handleChangePdfPage(pdfPageNumber + 1)}
                     aria-label="Próxima página do PDF"
                     className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-700 hover:bg-slate-100 disabled:opacity-40"
                   >
                     <ChevronRight className="h-4 w-4" aria-hidden="true" />
                   </button>
                 </div>
-              </div>
-            ) : null}
+              ) : null}
+            </div>
 
             <div className="relative aspect-[16/10] w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
               <Image
-                src={previewSrc}
+                src={previewUrl}
                 alt="Prévia da planta enviada"
                 fill
                 unoptimized
                 className="object-contain"
               />
-              {renderingPdf ? (
+              {processingFile ? (
                 <div className="absolute inset-0 flex items-center justify-center bg-white/75">
                   <Loader2
                     className="h-5 w-5 animate-spin text-teal-700"
@@ -357,7 +341,7 @@ export function AdminGarageMapsPanel({
 
             <button
               type="button"
-              disabled={renderingPdf || uploading || saving}
+              disabled={processingFile || saving}
               onClick={clearSelectedFile}
               className="text-xs font-semibold text-rose-600 hover:underline disabled:opacity-50"
             >
@@ -366,22 +350,20 @@ export function AdminGarageMapsPanel({
           </div>
         ) : (
           <label className="flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 py-6 text-slate-600 transition-colors hover:border-teal-600 hover:text-teal-700">
-            {uploading || renderingPdf ? (
+            {processingFile ? (
               <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
             ) : (
               <Upload className="h-5 w-5" aria-hidden="true" />
             )}
             <span className="text-xs font-semibold">
-              {renderingPdf
-                ? "Convertendo PDF..."
-                : uploading
-                  ? "Comprimindo e enviando..."
-                  : "Enviar planta (PDF, JPEG, PNG ou WebP)"}
+              {processingFile
+                ? "Processando planta..."
+                : "Enviar planta (PDF, JPEG, PNG ou WebP)"}
             </span>
             <input
               type="file"
               accept="image/jpeg,image/png,image/webp,application/pdf,.pdf"
-              disabled={uploading || renderingPdf}
+              disabled={processingFile}
               onChange={handleFileChange}
               className="sr-only"
             />
@@ -390,12 +372,10 @@ export function AdminGarageMapsPanel({
 
         <button
           type="submit"
-          disabled={
-            saving || uploading || renderingPdf || (!imageUrl && !pdfRendered)
-          }
+          disabled={saving || processingFile || !renderedImage}
           className="w-full rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-teal-800 disabled:opacity-50"
         >
-          {saving ? "Salvando planta..." : "Salvar planta"}
+          {saving ? "Enviando e salvando..." : "Salvar planta"}
         </button>
       </form>
 

@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { computeScaledDimensions } from "../image-compression";
+import {
+  computeScaledDimensions,
+  normalizeRotation,
+} from "../image-compression";
 
 describe("client image compression dimension scaling", () => {
   it("downscales images wider than 1080px while preserving aspect ratio", () => {
@@ -22,5 +25,14 @@ describe("client image compression dimension scaling", () => {
       width: 1080,
       height: 1920,
     });
+  });
+
+  it("normalizes rotation angles into 90-degree quadrants", () => {
+    expect(normalizeRotation(0)).toBe(0);
+    expect(normalizeRotation(90)).toBe(90);
+    expect(normalizeRotation(-90)).toBe(270);
+    expect(normalizeRotation(360)).toBe(0);
+    expect(normalizeRotation(450)).toBe(90);
+    expect(normalizeRotation(-180)).toBe(180);
   });
 });

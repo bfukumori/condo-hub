@@ -1,4 +1,8 @@
-import type { CompressedImageResult } from "./image-compression";
+import {
+  type CompressedImageResult,
+  normalizeRotation,
+  type RotationDegrees,
+} from "./image-compression";
 
 const DEFAULT_MAX_DIMENSION = 2400;
 const DEFAULT_QUALITY = 0.88;
@@ -89,10 +93,15 @@ async function encodeCanvas(
 export async function renderPdfPageToImage(
   file: File,
   pageNumber = 1,
-  options?: { maxDimension?: number; quality?: number },
+  options?: {
+    maxDimension?: number;
+    quality?: number;
+    rotation?: RotationDegrees;
+  },
 ): Promise<RenderedPdfPageResult> {
   const maxDimension = options?.maxDimension ?? DEFAULT_MAX_DIMENSION;
   const quality = options?.quality ?? DEFAULT_QUALITY;
+  const extraRotation = options?.rotation ?? 0;
 
   const pdfjs = await import("pdfjs-dist");
   if (!pdfjs.GlobalWorkerOptions.workerSrc) {
@@ -127,13 +136,20 @@ export async function renderPdfPageToImage(
     const page = await pdf.getPage(safePage);
 
     try {
-      const baseViewport = page.getViewport({ scale: 1 });
+      const effectiveRotation = normalizeRotation(page.rotate + extraRotation);
+      const baseViewport = page.getViewport({
+        scale: 1,
+        rotation: effectiveRotation,
+      });
       const scale = computePdfRenderScale(
         baseViewport.width,
         baseViewport.height,
         maxDimension,
       );
-      const viewport = page.getViewport({ scale });
+      const viewport = page.getViewport({
+        scale,
+        rotation: effectiveRotation,
+      });
 
       const canvas = document.createElement("canvas");
       canvas.width = Math.max(1, Math.floor(viewport.width));

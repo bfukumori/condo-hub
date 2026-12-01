@@ -1,3 +1,10 @@
+export type RotationDegrees = 0 | 90 | 180 | 270;
+
+export function normalizeRotation(degrees: number): RotationDegrees {
+  return ((((Math.round(degrees / 90) * 90) % 360) + 360) %
+    360) as RotationDegrees;
+}
+
 export interface ScaledDimensions {
   width: number;
   height: number;
@@ -59,16 +66,25 @@ function canvasToBlob(
 
 export async function compressImageFile(
   file: File,
-  options?: { maxWidth?: number; quality?: number },
+  options?: { maxWidth?: number; quality?: number; rotation?: RotationDegrees },
 ): Promise<CompressedImageResult> {
   const maxWidth = options?.maxWidth ?? 1080;
   const quality = options?.quality ?? 0.8;
+  const rotation = normalizeRotation(options?.rotation ?? 0);
 
   const { image, revoke } = await loadImageFromFile(file);
   try {
+    const isQuarterTurn = rotation === 90 || rotation === 270;
+    const orientedWidth = isQuarterTurn
+      ? image.naturalHeight
+      : image.naturalWidth;
+    const orientedHeight = isQuarterTurn
+      ? image.naturalWidth
+      : image.naturalHeight;
+
     const target = computeScaledDimensions(
-      image.naturalWidth,
-      image.naturalHeight,
+      orientedWidth,
+      orientedHeight,
       maxWidth,
     );
 
@@ -81,7 +97,23 @@ export async function compressImageFile(
       throw new Error("Não foi possível inicializar o canvas para compressão.");
     }
 
-    ctx.drawImage(image, 0, 0, target.width, target.height);
+    if (rotation === 0) {
+      ctx.drawImage(image, 0, 0, target.width, target.height);
+    } else {
+      const drawWidth = isQuarterTurn ? target.height : target.width;
+      const drawHeight = isQuarterTurn ? target.width : target.height;
+      ctx.save();
+      ctx.translate(canvas.width / 2, canvas.height / 2);
+      ctx.rotate((rotation * Math.PI) / 180);
+      ctx.drawImage(
+        image,
+        -drawWidth / 2,
+        -drawHeight / 2,
+        drawWidth,
+        drawHeight,
+      );
+      ctx.restore();
+    }
 
     const webpBlob = await canvasToBlob(canvas, "image/webp", quality);
     if (webpBlob && webpBlob.type === "image/webp") {
