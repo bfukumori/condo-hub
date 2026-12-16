@@ -3,7 +3,20 @@ import { SpeedInsights } from "@vercel/speed-insights/next";
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import type { ReactNode } from "react";
+import { PwaProvider } from "@/components/pwa/pwa-provider";
 import "./globals.css";
+
+function resolveMetadataBase(): URL {
+  const raw = process.env.APP_URL;
+  if (raw) {
+    try {
+      return new URL(raw);
+    } catch {
+      // Ignore malformed APP_URL and fall back to production domain.
+    }
+  }
+  return new URL("https://condohub.tamagolabs.com.br");
+}
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -16,12 +29,17 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
+  metadataBase: resolveMetadataBase(),
+  applicationName: "CondoHub",
   title: {
     default: "CondoHub",
     template: "%s | CondoHub",
   },
   description:
     "Plataforma mobile-first para garagem, classificados e serviços do seu condomínio.",
+  formatDetection: {
+    telephone: false,
+  },
   icons: {
     icon: [
       { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
@@ -58,7 +76,7 @@ export default function RootLayout({
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
       <body className="min-h-full bg-slate-100 font-sans text-slate-900">
-        {children}
+        <PwaProvider>{children}</PwaProvider>
         <Analytics />
         <SpeedInsights />
       </body>

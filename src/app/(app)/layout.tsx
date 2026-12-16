@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { type CSSProperties, type ReactNode, Suspense } from "react";
 import { BottomNav } from "@/components/layout/bottom-nav";
 import { MobileFrame } from "@/components/layout/mobile-frame";
+import { PwaInstallBanner } from "@/components/pwa/pwa-install-banner";
 import { AppGateSkeleton } from "@/components/ui/loading-skeletons";
 import { isAppError } from "@/shared/http/errors";
 import { requireApprovedMembership } from "@/shared/security/guards";
@@ -39,7 +40,7 @@ async function ApprovedAppGate({ children }: { children: ReactNode }) {
 
   return (
     <div style={brandStyle} className="flex flex-1 flex-col">
-      <header className="sticky top-0 z-20 flex items-center justify-between border-b border-slate-200 bg-white/95 px-4 py-3 backdrop-blur-sm">
+      <header className="sticky top-0 z-20 flex items-center justify-between border-b border-slate-200 bg-white/95 px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 backdrop-blur-sm">
         <div className="flex items-center gap-2.5 min-w-0">
           <div
             style={{ backgroundColor: brand.primaryColor }}
@@ -67,6 +68,8 @@ async function ApprovedAppGate({ children }: { children: ReactNode }) {
           </Link>
         ) : null}
       </header>
+
+      <PwaInstallBanner variant="bar" />
 
       {ctx.user.whatsappMasked.trim().length === 0 ? (
         <div className="border-b border-amber-200 bg-amber-50 px-4 py-2.5">

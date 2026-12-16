@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { LogoutButton } from "@/components/auth/logout-button";
 import { MobileFrame } from "@/components/layout/mobile-frame";
+import { PwaInstallBanner } from "@/components/pwa/pwa-install-banner";
 import {
   createPrismaSecurityLoader,
   resolveActiveMembership,
@@ -116,6 +117,8 @@ async function PendingContent() {
             </Link>
           )}
         </div>
+
+        <PwaInstallBanner variant="card" className="text-left" />
       </div>
 
       <LogoutButton className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50" />

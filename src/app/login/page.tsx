@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { AuthForm } from "@/components/auth/auth-form";
 import { MobileFrame } from "@/components/layout/mobile-frame";
+import { PwaInstallBanner } from "@/components/pwa/pwa-install-banner";
 import { sanitizeNextPath } from "@/modules/auth/google-oauth";
 import { getSessionFromCookies } from "@/shared/security/session";
 
@@ -49,6 +50,8 @@ async function LoginContent({
       </div>
 
       <AuthForm nextPath={nextPath} initialError={initialError} />
+
+      <PwaInstallBanner variant="card" className="mt-6" />
     </div>
   );
 }
