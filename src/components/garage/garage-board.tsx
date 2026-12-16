@@ -6,6 +6,7 @@ import {
   HandHelping,
   LayoutList,
   Map as MapIcon,
+  MapPin,
   MessageCircle,
   Plus,
   X,
@@ -21,6 +22,10 @@ import type { GarageListingDto, GarageMapDto } from "@/modules/garage/schema";
 import type { ReservationDetailDto } from "@/modules/reservations/schema";
 import { CreateGarageListingDialog } from "./create-garage-listing-dialog";
 import { GarageFloorPlan } from "./garage-floor-plan";
+import {
+  OfferGarageSpotDialog,
+  type OfferGarageSpotTarget,
+} from "./offer-garage-spot-dialog";
 
 type StatusFilter = "ALL" | "AVAILABLE" | "RESERVED";
 type ViewMode = "list" | "map";
@@ -36,11 +41,15 @@ export function GarageBoard({
   initialMaps,
   initialListings,
   initialOutgoingReservations,
+  initialViewMode = "list",
+  initialSelectedListingId = null,
 }: {
   currentUserId: string;
   initialMaps: GarageMapDto[];
   initialListings: GarageListingDto[];
   initialOutgoingReservations: ReservationDetailDto[];
+  initialViewMode?: ViewMode;
+  initialSelectedListingId?: string | null;
 }) {
   const [listings, setListings] = useState<GarageListingDto[]>(initialListings);
   const [myOffersByTargetId, setMyOffersByTargetId] = useState<
@@ -53,15 +62,24 @@ export function GarageBoard({
           .map((r) => [r.targetId, { id: r.id, status: r.status }]),
       ),
   );
-  const [viewMode, setViewMode] = useState<ViewMode>("list");
+  const initialSelectedListing = initialSelectedListingId
+    ? initialListings.find((item) => item.id === initialSelectedListingId)
+    : undefined;
+  const [viewMode, setViewMode] = useState<ViewMode>(
+    initialViewMode === "map" && initialMaps.length > 0 ? "map" : "list",
+  );
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
   const [selectedMapId, setSelectedMapId] = useState<string>(
-    initialMaps[0]?.id ?? "",
+    initialSelectedListing?.mapId ?? initialMaps[0]?.id ?? "",
   );
   const [selectedPinListingId, setSelectedPinListingId] = useState<
     string | null
-  >(null);
+  >(initialSelectedListing?.id ?? null);
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [offerTarget, setOfferTarget] = useState<OfferGarageSpotTarget | null>(
+    null,
+  );
+  const [offerError, setOfferError] = useState<string | null>(null);
   const [contactTarget, setContactTarget] =
     useState<WhatsAppContactTarget | null>(null);
   const [acceptingId, setAcceptingId] = useState<string | null>(null);
@@ -89,8 +107,12 @@ export function GarageBoard({
     mapListings[0] ??
     null;
 
-  async function handleOfferSpot(listing: GarageListingDto) {
-    setAcceptingId(listing.id);
+  async function handleConfirmOffer(
+    target: OfferGarageSpotTarget,
+    pin: { mapId: string | null; pinX: number | null; pinY: number | null },
+  ) {
+    setAcceptingId(target.id);
+    setOfferError(null);
     setErrorMessage(null);
     setFeedback(null);
 
@@ -100,7 +122,10 @@ export function GarageBoard({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           targetType: "GARAGE",
-          targetId: listing.id,
+          targetId: target.id,
+          mapId: pin.mapId,
+          pinX: pin.pinX,
+          pinY: pin.pinY,
         }),
       });
 
@@ -110,7 +135,7 @@ export function GarageBoard({
       };
 
       if (!response.ok) {
-        setErrorMessage(
+        setOfferError(
           body.error?.message ?? "Não foi possível aceitar este pedido.",
         );
         return;
@@ -118,25 +143,35 @@ export function GarageBoard({
 
       setListings((prev) =>
         prev.map((item) =>
-          item.id === listing.id ? { ...item, status: "RESERVED" } : item,
+          item.id === target.id
+            ? {
+                ...item,
+                status: "RESERVED",
+                mapId: body.reservation?.targetMapId ?? item.mapId,
+                floorName: body.reservation?.targetFloorName ?? item.floorName,
+                pinX: body.reservation?.targetPinX ?? item.pinX,
+                pinY: body.reservation?.targetPinY ?? item.pinY,
+              }
+            : item,
         ),
       );
       if (body.reservation) {
         const created = body.reservation;
         setMyOffersByTargetId((prev) => {
           const next = new Map(prev);
-          next.set(listing.id, {
+          next.set(target.id, {
             id: created.id,
             status: created.status,
           });
           return next;
         });
       }
+      setOfferTarget(null);
       setFeedback(
-        `Você ofereceu sua vaga para "${listing.title}". Combine os detalhes pelo WhatsApp!`,
+        `Você ofereceu sua vaga para "${target.title}". Combine os detalhes pelo WhatsApp!`,
       );
     } catch {
-      setErrorMessage("Erro de conexão ao oferecer vaga.");
+      setOfferError("Erro de conexão ao oferecer vaga.");
     } finally {
       setAcceptingId(null);
     }
@@ -174,7 +209,16 @@ export function GarageBoard({
       const nextStatus = body.reservation.targetStatus;
       setListings((prev) =>
         prev.map((item) =>
-          item.id === listing.id ? { ...item, status: nextStatus } : item,
+          item.id === listing.id
+            ? {
+                ...item,
+                status: nextStatus,
+                mapId: null,
+                floorName: null,
+                pinX: null,
+                pinY: null,
+              }
+            : item,
         ),
       );
       setMyOffersByTargetId((prev) => {
@@ -244,6 +288,29 @@ export function GarageBoard({
           </span>
         </div>
 
+        {viewMode === "list" &&
+        listing.mapId &&
+        listing.pinX !== null &&
+        listing.pinY !== null ? (
+          <button
+            type="button"
+            onClick={() => {
+              if (listing.mapId) {
+                setSelectedMapId(listing.mapId);
+              }
+              setSelectedPinListingId(listing.id);
+              setViewMode("map");
+            }}
+            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-800 transition-colors hover:bg-teal-100"
+          >
+            <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>
+              Ver vaga na planta
+              {listing.floorName ? ` (${listing.floorName})` : ""}
+            </span>
+          </button>
+        ) : null}
+
         {isOwner ? (
           <p className="text-center text-xs font-medium text-slate-500">
             Seu pedido • Gerencie em Perfil
@@ -254,15 +321,20 @@ export function GarageBoard({
               <button
                 type="button"
                 disabled={acceptingId === listing.id}
-                onClick={() => handleOfferSpot(listing)}
+                onClick={() => {
+                  setOfferError(null);
+                  setOfferTarget({
+                    id: listing.id,
+                    title: listing.title,
+                    availabilityText: listing.availabilityText,
+                    requesterName: listing.author.firstName,
+                    requesterUnit: `${listing.author.block} • ${listing.author.unit}`,
+                  });
+                }}
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-teal-800 disabled:opacity-60"
               >
                 <HandHelping className="h-4 w-4" aria-hidden="true" />
-                <span>
-                  {acceptingId === listing.id
-                    ? "Confirmando..."
-                    : "Posso emprestar minha vaga"}
-                </span>
+                <span>Posso emprestar minha vaga</span>
               </button>
             ) : myOffer ? (
               <div className="space-y-2">
@@ -457,7 +529,8 @@ export function GarageBoard({
               renderListingCard(selectedPinListing)
             ) : (
               <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-5 text-center text-xs text-slate-500">
-                Nenhum pedido marcado na planta de {activeMap.floorName}.
+                Nenhuma vaga emprestada marcada na planta de{" "}
+                {activeMap.floorName}.
               </p>
             )}
           </div>
@@ -483,13 +556,29 @@ export function GarageBoard({
 
       <CreateGarageListingDialog
         open={dialogOpen}
-        maps={initialMaps}
         onClose={() => setDialogOpen(false)}
         onCreated={(created) => {
           setListings((prev) => [created, ...prev]);
           setFeedback(
             `Pedido "${created.title}" publicado! Os vizinhos serão notificados.`,
           );
+        }}
+      />
+
+      <OfferGarageSpotDialog
+        open={Boolean(offerTarget)}
+        target={offerTarget}
+        maps={initialMaps}
+        submitting={Boolean(acceptingId)}
+        errorMessage={offerError}
+        onClose={() => {
+          setOfferTarget(null);
+          setOfferError(null);
+        }}
+        onConfirm={(pin) => {
+          if (offerTarget) {
+            void handleConfirmOffer(offerTarget, pin);
+          }
         }}
       />
 

@@ -2,19 +2,35 @@ import type {
   NotificationResponseStatus,
   NotificationType,
   PrismaClient,
+  ServiceDirection,
 } from "@/generated/prisma/client";
 import { getPrismaClient } from "@/shared/db/prisma";
 import type { PushSubscriptionRecord } from "./push";
 import type {
   NotificationItemDto,
+  NotificationServiceTargetPreviewDto,
   NotificationTargetPreviewDto,
 } from "./schema";
+
+export type NotificationChannel = "GARAGE" | "SERVICE";
+
+export interface ServicePostSummary {
+  id: string;
+  title: string;
+  direction: ServiceDirection;
+  authorId: string;
+}
 
 export interface NotificationsRepository {
   listOptedInCondominiumRecipientIds(params: {
     condominiumId: string;
     excludeUserId: string;
+    channel: NotificationChannel;
   }): Promise<string[]>;
+  findServicePostSummaryInCondominium(params: {
+    id: string;
+    condominiumId: string;
+  }): Promise<ServicePostSummary | null>;
   createManyNotifications(
     rows: Array<{
       condominiumId: string;
@@ -61,10 +77,11 @@ export interface NotificationsRepository {
     userId: string;
     now: Date;
   }): Promise<number>;
-  updateGarageNotificationPreference(params: {
+  updateNotificationPreferences(params: {
     condominiumId: string;
     userId: string;
-    notifyGarageRequests: boolean;
+    notifyGarageRequests?: boolean;
+    notifyServiceRequests?: boolean;
   }): Promise<boolean>;
   upsertPushSubscription(params: {
     userId: string;
@@ -108,7 +125,12 @@ async function loadTargetsMap(
   const targetIds = Array.from(
     new Set(
       rows
-        .filter((r) => r.type === "GARAGE_LOAN_REQUEST" && r.targetId)
+        .filter(
+          (r) =>
+            (r.type === "GARAGE_LOAN_REQUEST" ||
+              r.type === "GARAGE_LOAN_ACCEPTED") &&
+            r.targetId,
+        )
         .map((r) => r.targetId as string),
     ),
   );
@@ -127,6 +149,7 @@ async function loadTargetsMap(
       id: true,
       title: true,
       availabilityText: true,
+      mapId: true,
       status: true,
       authorId: true,
       map: {
@@ -177,6 +200,7 @@ async function loadTargetsMap(
       id: listing.id,
       title: listing.title,
       availabilityText: listing.availabilityText,
+      mapId: listing.mapId,
       floorName: listing.map?.floorName ?? null,
       status: listing.status,
       authorId: listing.authorId,
@@ -193,7 +217,13 @@ async function loadTargetsMap(
 function mapNotificationDto(
   row: RawNotificationRow,
   targets: Map<string, NotificationTargetPreviewDto>,
+  serviceTargets: Map<string, NotificationServiceTargetPreviewDto>,
 ): NotificationItemDto {
+  const isGarage =
+    row.type === "GARAGE_LOAN_REQUEST" || row.type === "GARAGE_LOAN_ACCEPTED";
+  const isService =
+    row.type === "SERVICE_REQUEST" || row.type === "SERVICE_OFFER_CONTACT";
+
   return {
     id: row.id,
     condominiumId: row.condominiumId,
@@ -205,8 +235,106 @@ function mapNotificationDto(
     responseStatus: row.responseStatus,
     readAt: row.readAt ? row.readAt.toISOString() : null,
     createdAt: row.createdAt.toISOString(),
-    target: row.targetId ? (targets.get(row.targetId) ?? null) : null,
+    target:
+      isGarage && row.targetId ? (targets.get(row.targetId) ?? null) : null,
+    serviceTarget:
+      isService && row.targetId
+        ? (serviceTargets.get(row.targetId) ?? null)
+        : null,
   };
+}
+
+async function loadServiceTargetsMap(
+  prisma: PrismaClient,
+  condominiumId: string,
+  rows: RawNotificationRow[],
+): Promise<Map<string, NotificationServiceTargetPreviewDto>> {
+  const targetIds = Array.from(
+    new Set(
+      rows
+        .filter(
+          (r) =>
+            (r.type === "SERVICE_REQUEST" ||
+              r.type === "SERVICE_OFFER_CONTACT") &&
+            r.targetId,
+        )
+        .map((r) => r.targetId as string),
+    ),
+  );
+
+  const map = new Map<string, NotificationServiceTargetPreviewDto>();
+  if (targetIds.length === 0) {
+    return map;
+  }
+
+  const posts = await prisma.servicePost.findMany({
+    where: {
+      condominiumId,
+      id: { in: targetIds },
+    },
+    select: {
+      id: true,
+      title: true,
+      category: true,
+      direction: true,
+      priceCents: true,
+      status: true,
+      authorId: true,
+    },
+  });
+
+  const authorIds = Array.from(new Set(posts.map((p) => p.authorId)));
+  const memberships =
+    authorIds.length > 0
+      ? await prisma.membership.findMany({
+          where: {
+            condominiumId,
+            userId: { in: authorIds },
+          },
+          select: {
+            userId: true,
+            block: true,
+            unit: true,
+            user: {
+              select: {
+                fullName: true,
+                whatsappMasked: true,
+              },
+            },
+          },
+        })
+      : [];
+
+  const authorsMap = new Map(
+    memberships.map((m) => [
+      m.userId,
+      {
+        firstName: extractFirstName(m.user.fullName),
+        block: m.block,
+        unit: m.unit,
+        whatsappMasked: m.user.whatsappMasked,
+      },
+    ]),
+  );
+
+  for (const post of posts) {
+    const author = authorsMap.get(post.authorId);
+    map.set(post.id, {
+      id: post.id,
+      title: post.title,
+      category: post.category,
+      direction: post.direction,
+      priceCents: post.priceCents,
+      status: post.status,
+      authorId: post.authorId,
+      authorFirstName: author?.firstName ?? "Morador",
+      authorBlock: author?.block ?? "-",
+      authorUnit: author?.unit ?? "-",
+      authorWhatsappMasked: author?.whatsappMasked ?? "",
+    });
+  }
+
+  return map;
 }
 
 export function createNotificationsRepository(
@@ -215,17 +343,35 @@ export function createNotificationsRepository(
   const prisma = db ?? getPrismaClient();
 
   return {
-    async listOptedInCondominiumRecipientIds({ condominiumId, excludeUserId }) {
+    async listOptedInCondominiumRecipientIds({
+      condominiumId,
+      excludeUserId,
+      channel,
+    }) {
       const memberships = await prisma.membership.findMany({
         where: {
           condominiumId,
           status: "APPROVED",
-          notifyGarageRequests: true,
+          ...(channel === "GARAGE"
+            ? { notifyGarageRequests: true }
+            : { notifyServiceRequests: true }),
           userId: { not: excludeUserId },
         },
         select: { userId: true },
       });
       return memberships.map((m) => m.userId);
+    },
+
+    async findServicePostSummaryInCondominium({ id, condominiumId }) {
+      return prisma.servicePost.findFirst({
+        where: { id, condominiumId },
+        select: {
+          id: true,
+          title: true,
+          direction: true,
+          authorId: true,
+        },
+      });
     },
 
     async createManyNotifications(rows) {
@@ -256,7 +402,7 @@ export function createNotificationsRepository(
           targetId: row.targetId,
         },
       });
-      return mapNotificationDto(created, new Map());
+      return mapNotificationDto(created, new Map(), new Map());
     },
 
     async listNotificationsForUser({ condominiumId, userId, limit = 30 }) {
@@ -266,8 +412,13 @@ export function createNotificationsRepository(
         take: limit,
       });
 
-      const targets = await loadTargetsMap(prisma, condominiumId, rows);
-      return rows.map((row) => mapNotificationDto(row, targets));
+      const [targets, serviceTargets] = await Promise.all([
+        loadTargetsMap(prisma, condominiumId, rows),
+        loadServiceTargetsMap(prisma, condominiumId, rows),
+      ]);
+      return rows.map((row) =>
+        mapNotificationDto(row, targets, serviceTargets),
+      );
     },
 
     async countUnread({ condominiumId, userId }) {
@@ -287,8 +438,11 @@ export function createNotificationsRepository(
       if (!row) {
         return null;
       }
-      const targets = await loadTargetsMap(prisma, condominiumId, [row]);
-      return mapNotificationDto(row, targets);
+      const [targets, serviceTargets] = await Promise.all([
+        loadTargetsMap(prisma, condominiumId, [row]),
+        loadServiceTargetsMap(prisma, condominiumId, [row]),
+      ]);
+      return mapNotificationDto(row, targets, serviceTargets);
     },
 
     async updateNotificationForUser({ id, condominiumId, userId, data }) {
@@ -305,8 +459,11 @@ export function createNotificationsRepository(
       if (!refreshed) {
         return null;
       }
-      const targets = await loadTargetsMap(prisma, condominiumId, [refreshed]);
-      return mapNotificationDto(refreshed, targets);
+      const [targets, serviceTargets] = await Promise.all([
+        loadTargetsMap(prisma, condominiumId, [refreshed]),
+        loadServiceTargetsMap(prisma, condominiumId, [refreshed]),
+      ]);
+      return mapNotificationDto(refreshed, targets, serviceTargets);
     },
 
     async markAllAsReadForUser({ condominiumId, userId, now }) {
@@ -321,14 +478,22 @@ export function createNotificationsRepository(
       return result.count;
     },
 
-    async updateGarageNotificationPreference({
+    async updateNotificationPreferences({
       condominiumId,
       userId,
       notifyGarageRequests,
+      notifyServiceRequests,
     }) {
       const result = await prisma.membership.updateMany({
         where: { condominiumId, userId },
-        data: { notifyGarageRequests },
+        data: {
+          ...(notifyGarageRequests !== undefined
+            ? { notifyGarageRequests }
+            : {}),
+          ...(notifyServiceRequests !== undefined
+            ? { notifyServiceRequests }
+            : {}),
+        },
       });
       return result.count > 0;
     },

@@ -13,11 +13,16 @@ import type { NotificationsListDto } from "@/modules/notifications/schema";
 
 export function NotificationSettingsCard({
   initialNotifyGarageRequests,
+  initialNotifyServiceRequests,
 }: {
   initialNotifyGarageRequests: boolean;
+  initialNotifyServiceRequests: boolean;
 }) {
   const [notifyGarageRequests, setNotifyGarageRequests] = useState(
     initialNotifyGarageRequests,
+  );
+  const [notifyServiceRequests, setNotifyServiceRequests] = useState(
+    initialNotifyServiceRequests,
   );
   const [pushConfigured, setPushConfigured] = useState(false);
   const [vapidPublicKey, setVapidPublicKey] = useState<string | null>(null);
@@ -36,6 +41,7 @@ export function NotificationSettingsCard({
       .then((data: NotificationsListDto | null) => {
         if (!data) return;
         setNotifyGarageRequests(data.notifyGarageRequests);
+        setNotifyServiceRequests(data.notifyServiceRequests);
         setPushConfigured(data.pushConfigured);
         setVapidPublicKey(data.vapidPublicKey);
       })
@@ -48,32 +54,55 @@ export function NotificationSettingsCard({
     }
   }, []);
 
-  async function handleTogglePreference(nextValue: boolean) {
+  async function handleTogglePreference(
+    field: "notifyGarageRequests" | "notifyServiceRequests",
+    nextValue: boolean,
+  ) {
     setPrefBusy(true);
     setErrorMessage(null);
     setFeedback(null);
-    setNotifyGarageRequests(nextValue);
+    if (field === "notifyGarageRequests") {
+      setNotifyGarageRequests(nextValue);
+    } else {
+      setNotifyServiceRequests(nextValue);
+    }
 
     try {
       const response = await fetch("/api/notifications/preferences", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ notifyGarageRequests: nextValue }),
+        body: JSON.stringify({ [field]: nextValue }),
       });
 
       if (!response.ok) {
-        setNotifyGarageRequests(!nextValue);
+        if (field === "notifyGarageRequests") {
+          setNotifyGarageRequests(!nextValue);
+        } else {
+          setNotifyServiceRequests(!nextValue);
+        }
         setErrorMessage("Não foi possível atualizar sua preferência.");
         return;
       }
 
-      setFeedback(
-        nextValue
-          ? "Você receberá alertas quando vizinhos precisarem de vaga."
-          : "Alertas de pedidos de vaga desativados.",
-      );
+      if (field === "notifyGarageRequests") {
+        setFeedback(
+          nextValue
+            ? "Você receberá alertas quando vizinhos precisarem de vaga."
+            : "Alertas de pedidos de vaga desativados.",
+        );
+      } else {
+        setFeedback(
+          nextValue
+            ? "Você receberá alertas quando vizinhos solicitarem serviços."
+            : "Alertas de solicitações de serviços desativados.",
+        );
+      }
     } catch {
-      setNotifyGarageRequests(!nextValue);
+      if (field === "notifyGarageRequests") {
+        setNotifyGarageRequests(!nextValue);
+      } else {
+        setNotifyServiceRequests(!nextValue);
+      }
       setErrorMessage("Erro de conexão ao salvar preferência.");
     } finally {
       setPrefBusy(false);
@@ -134,7 +163,29 @@ export function NotificationSettingsCard({
             checked={notifyGarageRequests}
             disabled={prefBusy}
             onChange={(checked) => {
-              void handleTogglePreference(checked);
+              void handleTogglePreference("notifyGarageRequests", checked);
+            }}
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3">
+          <label
+            htmlFor="profile-service-notif-switch"
+            className="space-y-0.5 pr-2"
+          >
+            <span className="block text-xs font-semibold text-slate-900">
+              Alertas de solicitações de serviços
+            </span>
+            <span className="block text-[11px] text-slate-500">
+              Receber aviso quando um vizinho pedir um serviço no condomínio.
+            </span>
+          </label>
+          <SwitchInput
+            id="profile-service-notif-switch"
+            checked={notifyServiceRequests}
+            disabled={prefBusy}
+            onChange={(checked) => {
+              void handleTogglePreference("notifyServiceRequests", checked);
             }}
           />
         </div>

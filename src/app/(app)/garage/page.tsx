@@ -11,7 +11,12 @@ export const metadata: Metadata = {
   title: "Empréstimo de Vagas",
 };
 
-async function GarageContent() {
+async function GarageContent({
+  searchParamsPromise,
+}: {
+  searchParamsPromise: Promise<{ view?: string; listingId?: string }>;
+}) {
+  const params = await searchParamsPromise;
   let actor: Awaited<ReturnType<typeof requireApprovedMembership>>;
   try {
     actor = await requireApprovedMembership();
@@ -28,20 +33,28 @@ async function GarageContent() {
     reservationsService.listMyReservations({ actor }),
   ]);
 
+  const initialViewMode = params.view === "map" ? "map" : "list";
+
   return (
     <GarageBoard
       currentUserId={actor.user.id}
       initialMaps={initialMaps}
       initialListings={initialListings}
       initialOutgoingReservations={reservations.outgoing}
+      initialViewMode={initialViewMode}
+      initialSelectedListingId={params.listingId ?? null}
     />
   );
 }
 
-export default function GaragePage() {
+export default function GaragePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ view?: string; listingId?: string }>;
+}) {
   return (
     <Suspense fallback={<BoardSkeleton />}>
-      <GarageContent />
+      <GarageContent searchParamsPromise={searchParams} />
     </Suspense>
   );
 }

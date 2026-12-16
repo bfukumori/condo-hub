@@ -1,4 +1,5 @@
 import { createContactsService } from "@/modules/contacts/service";
+import { createNotificationsService } from "@/modules/notifications/service";
 import { handleRouteError, jsonOk } from "@/shared/http/response";
 import { assertNotBot } from "@/shared/security/bot-protection";
 import { requireApprovedMembership } from "@/shared/security/guards";
@@ -20,6 +21,19 @@ export async function POST(request: Request) {
       rateLimiter: whatsappRouteRateLimiter,
     });
     const result = await service.generateWhatsappLink({ actor, input: body });
+
+    if (
+      typeof body === "object" &&
+      body !== null &&
+      "targetType" in body &&
+      "targetId" in body &&
+      body.targetType === "SERVICE" &&
+      typeof body.targetId === "string"
+    ) {
+      await createNotificationsService()
+        .notifyServiceOfferContacted({ actor, servicePostId: body.targetId })
+        .catch(() => undefined);
+    }
 
     return jsonOk(result);
   } catch (error) {

@@ -18,6 +18,10 @@ interface FakeListing {
   garageType?: "MONTHLY" | "DAILY" | "LOAN" | "REQUEST";
   title: string;
   status: ListingStatus;
+  mapId?: string | null;
+  floorName?: string | null;
+  pinX?: number | null;
+  pinY?: number | null;
   expiresAt: Date;
 }
 
@@ -109,6 +113,12 @@ function createFakeReservationsRepo() {
       ...row,
       targetTitle: listing?.title ?? "Item",
       targetStatus: listing?.status ?? "AVAILABLE",
+      ...(listing?.mapId !== undefined ? { targetMapId: listing.mapId } : {}),
+      ...(listing?.floorName !== undefined
+        ? { targetFloorName: listing.floorName }
+        : {}),
+      ...(listing?.pinX !== undefined ? { targetPinX: listing.pinX } : {}),
+      ...(listing?.pinY !== undefined ? { targetPinY: listing.pinY } : {}),
       createdAt: row.createdAt.toISOString(),
       requester: {
         id: row.requesterId,
@@ -134,6 +144,9 @@ function createFakeReservationsRepo() {
       targetId,
       requesterId,
       now,
+      mapId,
+      pinX,
+      pinY,
     }) {
       const listing = listings.find(
         (l) =>
@@ -164,6 +177,12 @@ function createFakeReservationsRepo() {
 
       // Atomic flip to RESERVED before async yield
       listing.status = "RESERVED";
+      if (targetType === "GARAGE" && mapId && pinX != null && pinY != null) {
+        listing.mapId = mapId;
+        listing.floorName = "Subsolo 1";
+        listing.pinX = pinX;
+        listing.pinY = pinY;
+      }
       seq += 1;
       const created: FakeReservation = {
         id: `res-${seq}`,
@@ -226,6 +245,12 @@ function createFakeReservationsRepo() {
         reservation.status = "CANCELLED";
         if (listing && listing.status === "RESERVED") {
           listing.status = "AVAILABLE";
+          if (listing.targetType === "GARAGE") {
+            listing.mapId = null;
+            listing.floorName = null;
+            listing.pinX = null;
+            listing.pinY = null;
+          }
         }
         return toDto(reservation);
       }
@@ -401,10 +426,18 @@ describe("reservations service", () => {
 
     const accepted = await service.createReservation({
       actor: resident,
-      input: { targetType: "GARAGE", targetId: garageRequestId },
+      input: {
+        targetType: "GARAGE",
+        targetId: garageRequestId,
+        mapId: "55555555-5555-4555-8555-555555555555",
+        pinX: 0.35,
+        pinY: 0.65,
+      },
     });
     expect(accepted.targetType).toBe("GARAGE");
     expect(accepted.targetStatus).toBe("RESERVED");
+    expect(accepted.targetMapId).toBe("55555555-5555-4555-8555-555555555555");
+    expect(accepted.targetPinX).toBe(0.35);
 
     const cancelled = await service.reviewReservation({
       actor: owner,
@@ -415,6 +448,7 @@ describe("reservations service", () => {
     expect(listings.find((l) => l.id === garageRequestId)?.status).toBe(
       "AVAILABLE",
     );
+    expect(listings.find((l) => l.id === garageRequestId)?.mapId).toBeNull();
   });
 
   it("allows requester to cancel own reservation and blocks cancelling after owner closes item", async () => {

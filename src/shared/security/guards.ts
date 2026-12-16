@@ -30,6 +30,7 @@ export interface SafeMembership {
   role: MembershipRole;
   status: MembershipStatus;
   notifyGarageRequests?: boolean;
+  notifyServiceRequests?: boolean;
 }
 
 export interface UserWithMemberships {
@@ -77,6 +78,7 @@ export function createPrismaSecurityLoader(): SecurityLoader {
               role: true,
               status: true,
               notifyGarageRequests: true,
+              notifyServiceRequests: true,
               condominium: {
                 select: {
                   name: true,
@@ -112,6 +114,7 @@ export function createPrismaSecurityLoader(): SecurityLoader {
           role: m.role,
           status: m.status,
           notifyGarageRequests: m.notifyGarageRequests,
+          notifyServiceRequests: m.notifyServiceRequests,
         })),
       };
     },

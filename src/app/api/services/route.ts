@@ -1,3 +1,4 @@
+import { createNotificationsService } from "@/modules/notifications/service";
 import { createServicesService } from "@/modules/services/service";
 import { handleRouteError, jsonOk } from "@/shared/http/response";
 import { assertNotBot } from "@/shared/security/bot-protection";
@@ -32,6 +33,12 @@ export async function POST(request: Request) {
 
     const service = createServicesService();
     const post = await service.createPost({ actor, input: body });
+
+    if (post.direction === "REQUEST") {
+      await createNotificationsService()
+        .notifyServiceRequestCreated({ actor, post })
+        .catch(() => undefined);
+    }
 
     return jsonOk({ post }, 201);
   } catch (error) {

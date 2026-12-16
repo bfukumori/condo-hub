@@ -6,9 +6,13 @@ import type {
 import type { GarageListingDto } from "@/modules/garage/schema";
 import type { ReservationDetailDto } from "@/modules/reservations/schema";
 import type { createReservationsService } from "@/modules/reservations/service";
+import type { ServicePostDto } from "@/modules/services/schema";
 import type { ApprovedMembershipContext } from "@/shared/security/guards";
 import type { PushSubscriptionRecord, WebPushSender } from "../push";
-import type { NotificationsRepository } from "../repository";
+import type {
+  NotificationsRepository,
+  ServicePostSummary,
+} from "../repository";
 import type { NotificationItemDto } from "../schema";
 import { createNotificationsService } from "../service";
 
@@ -29,6 +33,7 @@ function makeActor(
   userId: string,
   condominiumId = "condo-1",
   notifyGarageRequests = true,
+  notifyServiceRequests = true,
 ): ApprovedMembershipContext {
   return {
     condominiumId,
@@ -49,6 +54,7 @@ function makeActor(
       role: "RESIDENT",
       status: "APPROVED",
       notifyGarageRequests,
+      notifyServiceRequests,
     },
   };
 }
@@ -59,7 +65,9 @@ function createFakeNotificationsRepo(
     condominiumId: string;
     approved: boolean;
     notifyGarageRequests: boolean;
+    notifyServiceRequests?: boolean;
   }>,
+  servicePosts: Array<ServicePostSummary & { condominiumId: string }> = [],
 ) {
   const notifications: StoredNotification[] = [];
   const subscriptions: PushSubscriptionRecord[] = [];
@@ -71,20 +79,40 @@ function createFakeNotificationsRepo(
       readAt: row.readAt ? row.readAt.toISOString() : null,
       createdAt: row.createdAt.toISOString(),
       target: null,
+      serviceTarget: null,
     };
   }
 
   const repository: NotificationsRepository = {
-    async listOptedInCondominiumRecipientIds({ condominiumId, excludeUserId }) {
+    async listOptedInCondominiumRecipientIds({
+      condominiumId,
+      excludeUserId,
+      channel,
+    }) {
       return memberships
         .filter(
           (m) =>
             m.condominiumId === condominiumId &&
             m.approved &&
-            m.notifyGarageRequests &&
+            (channel === "GARAGE"
+              ? m.notifyGarageRequests
+              : (m.notifyServiceRequests ?? true)) &&
             m.userId !== excludeUserId,
         )
         .map((m) => m.userId);
+    },
+    async findServicePostSummaryInCondominium({ id, condominiumId }) {
+      const found = servicePosts.find(
+        (p) => p.id === id && p.condominiumId === condominiumId,
+      );
+      return found
+        ? {
+            id: found.id,
+            title: found.title,
+            direction: found.direction,
+            authorId: found.authorId,
+          }
+        : null;
     },
     async createManyNotifications(rows) {
       for (const r of rows) {
@@ -163,16 +191,22 @@ function createFakeNotificationsRepo(
       }
       return count;
     },
-    async updateGarageNotificationPreference({
+    async updateNotificationPreferences({
       condominiumId,
       userId,
       notifyGarageRequests,
+      notifyServiceRequests,
     }) {
       const target = memberships.find(
         (m) => m.condominiumId === condominiumId && m.userId === userId,
       );
       if (!target) return false;
-      target.notifyGarageRequests = notifyGarageRequests;
+      if (notifyGarageRequests !== undefined) {
+        target.notifyGarageRequests = notifyGarageRequests;
+      }
+      if (notifyServiceRequests !== undefined) {
+        target.notifyServiceRequests = notifyServiceRequests;
+      }
       return true;
     },
     async upsertPushSubscription({ userId, endpoint, p256dh, auth }) {
@@ -434,5 +468,147 @@ describe("notifications service", () => {
       (n) => n.userId === "author-1" && n.type === "GARAGE_LOAN_ACCEPTED",
     );
     expect(authorNotif).toBeDefined();
+  });
+
+  it("broadcasts service requests to opted-in residents and notifies only the offer owner on contact", async () => {
+    const memberships = [
+      {
+        userId: "author-1",
+        condominiumId: "condo-1",
+        approved: true,
+        notifyGarageRequests: true,
+        notifyServiceRequests: true,
+      },
+      {
+        userId: "neighbor-service-in",
+        condominiumId: "condo-1",
+        approved: true,
+        notifyGarageRequests: false,
+        notifyServiceRequests: true,
+      },
+      {
+        userId: "neighbor-service-out",
+        condominiumId: "condo-1",
+        approved: true,
+        notifyGarageRequests: true,
+        notifyServiceRequests: false,
+      },
+      {
+        userId: "neighbor-pending",
+        condominiumId: "condo-1",
+        approved: false,
+        notifyGarageRequests: true,
+        notifyServiceRequests: true,
+      },
+    ];
+
+    const offerPost: ServicePostDto = {
+      id: "srv-offer-1",
+      condominiumId: "condo-1",
+      authorId: "author-1",
+      direction: "OFFER",
+      category: "ESTETICA",
+      title: "Manicure domiciliar",
+      description: "Atendimento com hora marcada.",
+      availability: "Sábados",
+      priceCents: 6000,
+      status: "ACTIVE",
+      createdAt: new Date().toISOString(),
+      author: {
+        id: "author-1",
+        firstName: "Ana",
+        block: "Torre A",
+        unit: "101",
+        whatsappMasked: "(11) 9****-**11",
+      },
+    };
+
+    const requestPost: ServicePostDto = {
+      ...offerPost,
+      id: "srv-req-1",
+      direction: "REQUEST",
+      category: "SAUDE",
+      title: "Procuro fisioterapeuta",
+    };
+
+    const { notifications, repository } = createFakeNotificationsRepo(
+      memberships,
+      [
+        {
+          id: offerPost.id,
+          condominiumId: "condo-1",
+          title: offerPost.title,
+          direction: "OFFER",
+          authorId: "author-1",
+        },
+        {
+          id: requestPost.id,
+          condominiumId: "condo-1",
+          title: requestPost.title,
+          direction: "REQUEST",
+          authorId: "author-1",
+        },
+      ],
+    );
+
+    const service = createNotificationsService({
+      repo: repository,
+      pushSender: {
+        isConfigured: () => false,
+        getPublicKey: () => null,
+        sendToSubscriptions: async () => ({
+          configured: false,
+          sent: 0,
+          expiredEndpoints: [],
+        }),
+      },
+    });
+
+    // Request broadcasts only to opted-in approved neighbors
+    const broadcastResult = await service.notifyServiceRequestCreated({
+      actor: makeActor("author-1", "condo-1"),
+      post: requestPost,
+    });
+    expect(broadcastResult.notifiedCount).toBe(1);
+    expect(
+      notifications.filter((n) => n.type === "SERVICE_REQUEST"),
+    ).toHaveLength(1);
+    expect(notifications[0]?.userId).toBe("neighbor-service-in");
+
+    // Offer creation does NOT broadcast
+    const offerBroadcast = await service.notifyServiceRequestCreated({
+      actor: makeActor("author-1", "condo-1"),
+      post: offerPost,
+    });
+    expect(offerBroadcast.notifiedCount).toBe(0);
+
+    // Contacting an OFFER notifies ONLY the offer author
+    const contactRes = await service.notifyServiceOfferContacted({
+      actor: makeActor("neighbor-service-out", "condo-1"),
+      servicePostId: offerPost.id,
+    });
+    expect(contactRes.notified).toBe(true);
+    const offerNotifs = notifications.filter(
+      (n) => n.type === "SERVICE_OFFER_CONTACT",
+    );
+    expect(offerNotifs).toHaveLength(1);
+    expect(offerNotifs[0]?.userId).toBe("author-1");
+
+    // Contacting a REQUEST or self-contact does not trigger SERVICE_OFFER_CONTACT
+    const reqContact = await service.notifyServiceOfferContacted({
+      actor: makeActor("neighbor-service-out", "condo-1"),
+      servicePostId: requestPost.id,
+    });
+    expect(reqContact.notified).toBe(false);
+
+    // Updating notifyServiceRequests independently works
+    const prefs = await service.updateMyPreferences({
+      actor: makeActor("neighbor-service-in", "condo-1", false, true),
+      input: { notifyServiceRequests: false },
+    });
+    expect(prefs).toEqual({
+      notifyGarageRequests: false,
+      notifyServiceRequests: false,
+    });
   });
 });

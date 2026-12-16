@@ -6,19 +6,8 @@ import type {
   ServiceCategory,
   ServiceDirection,
 } from "@/generated/prisma/client";
+import { SERVICE_CATEGORY_OPTIONS } from "@/modules/services/categories";
 import type { ServicePostDto } from "@/modules/services/schema";
-
-const CATEGORY_OPTIONS: Array<{ value: ServiceCategory; label: string }> = [
-  { value: "MANUTENCAO", label: "Manutenção" },
-  { value: "AULAS", label: "Aulas" },
-  { value: "ALIMENTACAO", label: "Alimentação" },
-  { value: "TECNOLOGIA", label: "Tecnologia" },
-  { value: "PETS", label: "Pets" },
-  { value: "LIMPEZA", label: "Limpeza" },
-  { value: "SAUDE", label: "Saúde" },
-  { value: "ESTETICA", label: "Estética" },
-  { value: "OUTROS", label: "Outros" },
-];
 
 export function CreateServicePostDialog({
   open,
@@ -31,7 +20,7 @@ export function CreateServicePostDialog({
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [direction, setDirection] = useState<ServiceDirection>("OFFER");
-  const [category, setCategory] = useState<ServiceCategory>("MANUTENCAO");
+  const [category, setCategory] = useState<ServiceCategory>("ALIMENTACAO");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [priceBrl, setPriceBrl] = useState("");
@@ -153,7 +142,7 @@ export function CreateServicePostDialog({
       setPriceBrl("");
       setAvailability("");
       setDirection("OFFER");
-      setCategory("MANUTENCAO");
+      setCategory("ALIMENTACAO");
       onCreated(body.post);
       dialogRef.current?.close();
     } catch {
@@ -234,7 +223,7 @@ export function CreateServicePostDialog({
             onChange={(e) => setCategory(e.target.value as ServiceCategory)}
             className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
           >
-            {CATEGORY_OPTIONS.map((opt) => (
+            {SERVICE_CATEGORY_OPTIONS.map((opt) => (
               <option key={opt.value} value={opt.value}>
                 {opt.label}
               </option>
@@ -326,13 +315,20 @@ export function CreateServicePostDialog({
           </div>
         </div>
 
-        <button
-          type="submit"
-          disabled={submitting}
-          className="w-full rounded-xl bg-teal-700 px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-teal-800 disabled:opacity-60"
-        >
-          {submitting ? "Publicando..." : "Publicar no Guia de Serviços"}
-        </button>
+        <div className="space-y-2">
+          <button
+            type="submit"
+            disabled={submitting}
+            className="w-full rounded-xl bg-teal-700 px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-teal-800 disabled:opacity-60"
+          >
+            {submitting ? "Publicando..." : "Publicar no Guia de Serviços"}
+          </button>
+          <p className="text-center text-[11px] text-slate-500">
+            {direction === "REQUEST"
+              ? "Vizinhos com alertas de serviços ativos receberão uma notificação."
+              : "Você será notificado se algum morador entrar em contato por este anúncio."}
+          </p>
+        </div>
       </form>
     </dialog>
   );

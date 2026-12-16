@@ -107,6 +107,9 @@ async function ProfileContent() {
         initialNotifyGarageRequests={
           ctx.membership.notifyGarageRequests ?? true
         }
+        initialNotifyServiceRequests={
+          ctx.membership.notifyServiceRequests ?? true
+        }
       />
 
       <CondominiumSwitcher

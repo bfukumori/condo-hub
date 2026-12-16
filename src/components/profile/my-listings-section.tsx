@@ -3,11 +3,13 @@
 import {
   Check,
   CheckCircle2,
+  MapPin,
   MessageCircle,
   Pencil,
   RefreshCw,
   X,
 } from "lucide-react";
+import Link from "next/link";
 import { type SubmitEvent, useState } from "react";
 import {
   WhatsAppContactSheet,
@@ -498,6 +500,20 @@ export function MyListingsSection({
                   </div>
 
                   <div className="flex flex-wrap gap-2">
+                    {res.targetType === "GARAGE" && res.targetMapId ? (
+                      <Link
+                        href={`/garage?view=map&listingId=${res.targetId}`}
+                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-800 transition-colors hover:bg-teal-100"
+                      >
+                        <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>
+                          Ver vaga na planta
+                          {res.targetFloorName
+                            ? ` (${res.targetFloorName})`
+                            : ""}
+                        </span>
+                      </Link>
+                    ) : null}
                     <button
                       type="button"
                       disabled={isBusy}
@@ -680,6 +696,21 @@ export function MyListingsSection({
                         </button>
                       </div>
                     </form>
+                  ) : null}
+
+                  {listing.mapId &&
+                  listing.pinX !== null &&
+                  listing.pinY !== null ? (
+                    <Link
+                      href={`/garage?view=map&listingId=${listing.id}`}
+                      className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-800 transition-colors hover:bg-teal-100"
+                    >
+                      <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>
+                        Ver vaga na planta
+                        {listing.floorName ? ` (${listing.floorName})` : ""}
+                      </span>
+                    </Link>
                   ) : null}
 
                   <div className="grid grid-cols-3 gap-1.5">
@@ -1080,6 +1111,20 @@ export function MyListingsSection({
 
                   {res.status !== "CANCELLED" ? (
                     <div className="flex flex-wrap gap-2">
+                      {res.targetType === "GARAGE" && res.targetMapId ? (
+                        <Link
+                          href={`/garage?view=map&listingId=${res.targetId}`}
+                          className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-800 transition-colors hover:bg-teal-100"
+                        >
+                          <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>
+                            Ver vaga na planta
+                            {res.targetFloorName
+                              ? ` (${res.targetFloorName})`
+                              : ""}
+                          </span>
+                        </Link>
+                      ) : null}
                       <button
                         type="button"
                         disabled={isBusy}

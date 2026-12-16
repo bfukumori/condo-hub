@@ -19,6 +19,45 @@ export function formatLocalDateIso(date: Date): string {
   return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
 }
 
+export function formatIsoToBrDate(dateIso: string): string {
+  const parsed = parseLocalDateIso(dateIso);
+  if (!parsed) {
+    return "";
+  }
+  return `${pad2(parsed.getDate())}/${pad2(parsed.getMonth() + 1)}/${parsed.getFullYear()}`;
+}
+
+export function parseBrDateToIso(brDate: string): string | null {
+  const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(brDate.trim());
+  if (!match) {
+    return null;
+  }
+  const day = Number(match[1]);
+  const month = Number(match[2]);
+  const year = Number(match[3]);
+  const iso = `${year}-${pad2(month)}-${pad2(day)}`;
+  return parseLocalDateIso(iso) ? iso : null;
+}
+
+export function maskBrDateInput(raw: string): string {
+  const digits = raw.replace(/\D/g, "").slice(0, 8);
+  if (digits.length <= 2) {
+    return digits;
+  }
+  if (digits.length <= 4) {
+    return `${digits.slice(0, 2)}/${digits.slice(2)}`;
+  }
+  return `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`;
+}
+
+export function maskBrTimeInput(raw: string): string {
+  const digits = raw.replace(/\D/g, "").slice(0, 4);
+  if (digits.length <= 2) {
+    return digits;
+  }
+  return `${digits.slice(0, 2)}:${digits.slice(2)}`;
+}
+
 export function parseLocalDateIso(dateIso: string): Date | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateIso.trim());
   if (!match) {

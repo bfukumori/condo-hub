@@ -77,6 +77,8 @@ enum ReservationStatus {
 enum NotificationType {
   GARAGE_LOAN_REQUEST
   GARAGE_LOAN_ACCEPTED
+  SERVICE_REQUEST
+  SERVICE_OFFER_CONTACT
 }
 
 enum NotificationResponseStatus {
@@ -121,6 +123,7 @@ model Membership {
   role                 MembershipRole   @default(RESIDENT)
   status               MembershipStatus @default(PENDING)
   notifyGarageRequests Boolean          @default(true)
+  notifyServiceRequests Boolean         @default(true)
   createdAt            DateTime         @default(now())
 
   user        User        @relation(fields: [userId], references: [id])

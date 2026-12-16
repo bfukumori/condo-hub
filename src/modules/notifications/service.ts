@@ -1,6 +1,8 @@
 import type { GarageListingDto } from "@/modules/garage/schema";
 import type { ReservationDetailDto } from "@/modules/reservations/schema";
 import { createReservationsService } from "@/modules/reservations/service";
+import { SERVICE_CATEGORY_LABELS } from "@/modules/services/categories";
+import type { ServicePostDto } from "@/modules/services/schema";
 import { AppError } from "@/shared/http/errors";
 import type { ApprovedMembershipContext } from "@/shared/security/guards";
 import { createWebPushSender, type WebPushSender } from "./push";
@@ -53,6 +55,8 @@ export function createNotificationsService(deps?: NotificationsServiceDeps) {
         unreadCount,
         notifyGarageRequests:
           params.actor.membership.notifyGarageRequests ?? true,
+        notifyServiceRequests:
+          params.actor.membership.notifyServiceRequests ?? true,
         pushConfigured: pushSender.isConfigured(),
         vapidPublicKey: pushSender.getPublicKey(),
       };
@@ -61,15 +65,28 @@ export function createNotificationsService(deps?: NotificationsServiceDeps) {
     async updateMyPreferences(params: {
       actor: ApprovedMembershipContext;
       input: unknown;
-    }): Promise<{ notifyGarageRequests: boolean }> {
+    }): Promise<{
+      notifyGarageRequests: boolean;
+      notifyServiceRequests: boolean;
+    }> {
       const parsed = updateNotificationPreferencesSchema.parse(params.input);
-      await getRepo().updateGarageNotificationPreference({
+      await getRepo().updateNotificationPreferences({
         condominiumId: params.actor.condominiumId,
         userId: params.actor.user.id,
         notifyGarageRequests: parsed.notifyGarageRequests,
+        notifyServiceRequests: parsed.notifyServiceRequests,
       });
 
-      return { notifyGarageRequests: parsed.notifyGarageRequests };
+      return {
+        notifyGarageRequests:
+          parsed.notifyGarageRequests ??
+          params.actor.membership.notifyGarageRequests ??
+          true,
+        notifyServiceRequests:
+          parsed.notifyServiceRequests ??
+          params.actor.membership.notifyServiceRequests ??
+          true,
+      };
     },
 
     async savePushSubscription(params: {
@@ -119,6 +136,7 @@ export function createNotificationsService(deps?: NotificationsServiceDeps) {
       const recipientIds = await repo.listOptedInCondominiumRecipientIds({
         condominiumId: params.actor.condominiumId,
         excludeUserId: params.actor.user.id,
+        channel: "GARAGE",
       });
 
       if (recipientIds.length === 0) {
@@ -171,7 +189,13 @@ export function createNotificationsService(deps?: NotificationsServiceDeps) {
       const pushSender = getPushSender();
 
       const title = `${params.reservation.requester.firstName} (${params.reservation.requester.block} • ${params.reservation.requester.unit}) ofereceu uma vaga!`;
-      const body = `Para o pedido "${params.reservation.targetTitle}". Combine os detalhes pelo WhatsApp.`;
+      const floorHint = params.reservation.targetFloorName
+        ? ` Local marcado na planta: ${params.reservation.targetFloorName}.`
+        : "";
+      const body = `Para o pedido "${params.reservation.targetTitle}".${floorHint} Combine os detalhes pelo WhatsApp.`;
+      const targetUrl = params.reservation.targetMapId
+        ? `/garage?view=map&listingId=${params.reservation.targetId}`
+        : "/profile";
 
       await repo.createNotification({
         condominiumId: params.actor.condominiumId,
@@ -192,7 +216,7 @@ export function createNotificationsService(deps?: NotificationsServiceDeps) {
           payload: {
             title,
             body,
-            url: "/profile",
+            url: targetUrl,
             tag: `garage-accepted-${params.reservation.id}`,
           },
         });
@@ -205,6 +229,124 @@ export function createNotificationsService(deps?: NotificationsServiceDeps) {
       }
 
       return { pushSent };
+    },
+
+    async notifyServiceRequestCreated(params: {
+      actor: ApprovedMembershipContext;
+      post: ServicePostDto;
+    }): Promise<{ notifiedCount: number; pushSent: number }> {
+      if (params.post.direction !== "REQUEST") {
+        return { notifiedCount: 0, pushSent: 0 };
+      }
+
+      const repo = getRepo();
+      const pushSender = getPushSender();
+
+      const recipientIds = await repo.listOptedInCondominiumRecipientIds({
+        condominiumId: params.actor.condominiumId,
+        excludeUserId: params.actor.user.id,
+        channel: "SERVICE",
+      });
+
+      if (recipientIds.length === 0) {
+        return { notifiedCount: 0, pushSent: 0 };
+      }
+
+      const categoryLabel = SERVICE_CATEGORY_LABELS[params.post.category];
+      const title = `${params.post.author.firstName} (${params.post.author.block} • ${params.post.author.unit}) precisa de um serviço`;
+      const body = `${categoryLabel}: ${params.post.title}`;
+
+      const notifiedCount = await repo.createManyNotifications(
+        recipientIds.map((userId) => ({
+          condominiumId: params.actor.condominiumId,
+          userId,
+          type: "SERVICE_REQUEST",
+          title,
+          body,
+          targetId: params.post.id,
+        })),
+      );
+
+      let pushSent = 0;
+      if (pushSender.isConfigured()) {
+        const subscriptions =
+          await repo.listPushSubscriptionsByUserIds(recipientIds);
+        const result = await pushSender.sendToSubscriptions({
+          subscriptions,
+          payload: {
+            title,
+            body,
+            url: "/services",
+            tag: `service-request-${params.post.id}`,
+          },
+        });
+        pushSent = result.sent;
+        if (result.expiredEndpoints.length > 0) {
+          await repo.deletePushSubscriptionsByEndpoints(
+            result.expiredEndpoints,
+          );
+        }
+      }
+
+      return { notifiedCount, pushSent };
+    },
+
+    async notifyServiceOfferContacted(params: {
+      actor: ApprovedMembershipContext;
+      servicePostId: string;
+    }): Promise<{ notified: boolean; pushSent: number }> {
+      const repo = getRepo();
+      const pushSender = getPushSender();
+
+      const post = await repo.findServicePostSummaryInCondominium({
+        id: params.servicePostId,
+        condominiumId: params.actor.condominiumId,
+      });
+
+      if (
+        post?.direction !== "OFFER" ||
+        post.authorId === params.actor.user.id
+      ) {
+        return { notified: false, pushSent: 0 };
+      }
+
+      const firstName =
+        params.actor.user.fullName.trim().split(/\s+/)[0] || "Morador";
+      const title = `${firstName} (${params.actor.membership.block} • ${params.actor.membership.unit}) entrou em contato`;
+      const body = `Sobre sua oferta de serviço "${post.title}".`;
+
+      await repo.createNotification({
+        condominiumId: params.actor.condominiumId,
+        userId: post.authorId,
+        type: "SERVICE_OFFER_CONTACT",
+        title,
+        body,
+        targetId: post.id,
+      });
+
+      let pushSent = 0;
+      if (pushSender.isConfigured()) {
+        const subscriptions = await repo.listPushSubscriptionsByUserIds([
+          post.authorId,
+        ]);
+        const result = await pushSender.sendToSubscriptions({
+          subscriptions,
+          payload: {
+            title,
+            body,
+            url: "/services",
+            tag: `service-offer-contact-${post.id}-${params.actor.user.id}`,
+          },
+        });
+        pushSent = result.sent;
+        if (result.expiredEndpoints.length > 0) {
+          await repo.deletePushSubscriptionsByEndpoints(
+            result.expiredEndpoints,
+          );
+        }
+      }
+
+      return { notified: true, pushSent };
     },
 
     async respondToNotification(params: {
@@ -270,6 +412,9 @@ export function createNotificationsService(deps?: NotificationsServiceDeps) {
         input: {
           targetType: "GARAGE",
           targetId: existing.targetId,
+          mapId: parsed.mapId ?? null,
+          pinX: parsed.pinX ?? null,
+          pinY: parsed.pinY ?? null,
         },
       });
 

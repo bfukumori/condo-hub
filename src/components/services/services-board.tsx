@@ -1,6 +1,21 @@
 "use client";
 
-import { MessageCircle, Plus, Search, Wrench } from "lucide-react";
+import {
+  GraduationCap,
+  HeartPulse,
+  Laptop,
+  LayoutGrid,
+  type LucideIcon,
+  MessageCircle,
+  MoreHorizontal,
+  PawPrint,
+  Plus,
+  Search,
+  Sparkles,
+  SprayCan,
+  UtensilsCrossed,
+  Wrench,
+} from "lucide-react";
 import { useState } from "react";
 import {
   WhatsAppContactSheet,
@@ -11,35 +26,35 @@ import type {
   ServiceCategory,
   ServiceDirection,
 } from "@/generated/prisma/client";
+import {
+  SERVICE_CATEGORY_LABELS,
+  SERVICE_CATEGORY_OPTIONS,
+} from "@/modules/services/categories";
 import type { ServicePostDto } from "@/modules/services/schema";
 import { CreateServicePostDialog } from "./create-service-post-dialog";
 
 type DirectionFilter = "ALL" | ServiceDirection;
 type CategoryFilter = "ALL" | ServiceCategory;
 
-const CATEGORY_LABELS: Record<ServiceCategory, string> = {
-  MANUTENCAO: "Manutenção",
-  AULAS: "Aulas",
-  ALIMENTACAO: "Alimentação",
-  TECNOLOGIA: "Tecnologia",
-  PETS: "Pets",
-  LIMPEZA: "Limpeza",
-  SAUDE: "Saúde",
-  ESTETICA: "Estética",
-  OUTROS: "Outros",
+const CATEGORY_ICONS: Record<CategoryFilter, LucideIcon> = {
+  ALL: LayoutGrid,
+  ALIMENTACAO: UtensilsCrossed,
+  AULAS: GraduationCap,
+  ESTETICA: Sparkles,
+  LIMPEZA: SprayCan,
+  MANUTENCAO: Wrench,
+  OUTROS: MoreHorizontal,
+  PETS: PawPrint,
+  SAUDE: HeartPulse,
+  TECNOLOGIA: Laptop,
 };
 
 const CATEGORY_FILTERS: Array<{ key: CategoryFilter; label: string }> = [
   { key: "ALL", label: "Todas" },
-  { key: "MANUTENCAO", label: "Manutenção" },
-  { key: "AULAS", label: "Aulas" },
-  { key: "ALIMENTACAO", label: "Alimentação" },
-  { key: "TECNOLOGIA", label: "Tecnologia" },
-  { key: "PETS", label: "Pets" },
-  { key: "LIMPEZA", label: "Limpeza" },
-  { key: "SAUDE", label: "Saúde" },
-  { key: "ESTETICA", label: "Estética" },
-  { key: "OUTROS", label: "Outros" },
+  ...SERVICE_CATEGORY_OPTIONS.map((opt) => ({
+    key: opt.value,
+    label: opt.label,
+  })),
 ];
 
 function formatServicePrice(priceCents: number | null): string {
@@ -152,21 +167,47 @@ export function ServicesBoard({
           ))}
         </div>
 
-        <div className="flex gap-1.5 overflow-x-auto pb-1">
-          {CATEGORY_FILTERS.map((cat) => (
-            <button
-              key={cat.key}
-              type="button"
-              onClick={() => setCategoryFilter(cat.key)}
-              className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
-                categoryFilter === cat.key
-                  ? "bg-teal-700 text-white"
-                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-              }`}
-            >
-              {cat.label}
-            </button>
-          ))}
+        <div className="space-y-2 rounded-2xl border border-slate-200 bg-white p-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+              Categorias
+            </span>
+            {categoryFilter !== "ALL" ? (
+              <button
+                type="button"
+                onClick={() => setCategoryFilter("ALL")}
+                className="text-[11px] font-semibold text-teal-700 hover:text-teal-900"
+              >
+                Limpar
+              </button>
+            ) : null}
+          </div>
+
+          <fieldset
+            aria-label="Filtrar por categoria"
+            className="m-0 flex flex-wrap gap-1.5 border-0 p-0"
+          >
+            {CATEGORY_FILTERS.map((cat) => {
+              const Icon = CATEGORY_ICONS[cat.key];
+              const isSelected = categoryFilter === cat.key;
+              return (
+                <button
+                  key={cat.key}
+                  type="button"
+                  aria-pressed={isSelected}
+                  onClick={() => setCategoryFilter(cat.key)}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                    isSelected
+                      ? "border-teal-700 bg-teal-700 text-white shadow-2xs"
+                      : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>{cat.label}</span>
+                </button>
+              );
+            })}
+          </fieldset>
         </div>
       </div>
 
@@ -203,7 +244,7 @@ export function ServicesBoard({
                     {post.direction === "OFFER" ? "Ofereço" : "Preciso"}
                   </span>
                   <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">
-                    {CATEGORY_LABELS[post.category]}
+                    {SERVICE_CATEGORY_LABELS[post.category]}
                   </span>
                 </div>
 

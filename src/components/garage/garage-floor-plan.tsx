@@ -52,8 +52,8 @@ export function GarageFloorPlan(props: GarageFloorPlanProps) {
     <div className="flex items-center justify-between gap-2">
       <p className="text-[11px] text-slate-500">
         {props.mode === "select"
-          ? "Toque na planta para marcar a região desejada"
-          : "Toque em um pino para ver o pedido"}
+          ? "Toque na planta para marcar sua vaga"
+          : "Toque no pino para ver a vaga emprestada"}
       </p>
       <div className="flex shrink-0 items-center gap-1">
         <button

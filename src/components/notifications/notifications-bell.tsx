@@ -6,6 +6,7 @@ import {
   Check,
   CheckCircle2,
   HandHelping,
+  MapPin,
   MessageCircle,
   X,
 } from "lucide-react";
@@ -15,6 +16,7 @@ import {
   WhatsAppContactSheet,
   type WhatsAppContactTarget,
 } from "@/components/contacts/whatsapp-contact-sheet";
+import { OfferGarageSpotDialog } from "@/components/garage/offer-garage-spot-dialog";
 import { SwitchInput } from "@/components/ui/switch-input";
 import {
   getCurrentPushSubscription,
@@ -32,6 +34,7 @@ export function NotificationsBell() {
   const [notifications, setNotifications] = useState<NotificationItemDto[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [notifyGarageRequests, setNotifyGarageRequests] = useState(true);
+  const [notifyServiceRequests, setNotifyServiceRequests] = useState(true);
   const [pushConfigured, setPushConfigured] = useState(false);
   const [vapidPublicKey, setVapidPublicKey] = useState<string | null>(null);
   const [pushSubscribed, setPushSubscribed] = useState(false);
@@ -39,6 +42,9 @@ export function NotificationsBell() {
   const [prefBusy, setPrefBusy] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [acceptingNotif, setAcceptingNotif] =
+    useState<NotificationItemDto | null>(null);
+  const [acceptError, setAcceptError] = useState<string | null>(null);
   const [contactTarget, setContactTarget] =
     useState<WhatsAppContactTarget | null>(null);
 
@@ -52,6 +58,7 @@ export function NotificationsBell() {
       setNotifications(data.notifications);
       setUnreadCount(data.unreadCount);
       setNotifyGarageRequests(data.notifyGarageRequests);
+      setNotifyServiceRequests(data.notifyServiceRequests);
       setPushConfigured(data.pushConfigured);
       setVapidPublicKey(data.vapidPublicKey);
     } catch {
@@ -136,23 +143,38 @@ export function NotificationsBell() {
     };
   }, []);
 
-  async function handleTogglePreference(nextValue: boolean) {
+  async function handleTogglePreference(
+    field: "notifyGarageRequests" | "notifyServiceRequests",
+    nextValue: boolean,
+  ) {
     setPrefBusy(true);
     setErrorMessage(null);
-    setNotifyGarageRequests(nextValue);
+    if (field === "notifyGarageRequests") {
+      setNotifyGarageRequests(nextValue);
+    } else {
+      setNotifyServiceRequests(nextValue);
+    }
 
     try {
       const response = await fetch("/api/notifications/preferences", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ notifyGarageRequests: nextValue }),
+        body: JSON.stringify({ [field]: nextValue }),
       });
       if (!response.ok) {
-        setNotifyGarageRequests(!nextValue);
+        if (field === "notifyGarageRequests") {
+          setNotifyGarageRequests(!nextValue);
+        } else {
+          setNotifyServiceRequests(!nextValue);
+        }
         setErrorMessage("Não foi possível atualizar sua preferência.");
       }
     } catch {
-      setNotifyGarageRequests(!nextValue);
+      if (field === "notifyGarageRequests") {
+        setNotifyGarageRequests(!nextValue);
+      } else {
+        setNotifyServiceRequests(!nextValue);
+      }
       setErrorMessage("Erro de conexão ao salvar preferência.");
     } finally {
       setPrefBusy(false);
@@ -182,15 +204,28 @@ export function NotificationsBell() {
   async function handleRespond(
     notification: NotificationItemDto,
     action: "ACCEPT" | "DECLINE" | "READ",
+    pin?: { mapId: string | null; pinX: number | null; pinY: number | null },
   ) {
     setBusyId(notification.id);
     setErrorMessage(null);
+    if (action === "ACCEPT") {
+      setAcceptError(null);
+    }
 
     try {
       const response = await fetch(`/api/notifications/${notification.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action }),
+        body: JSON.stringify({
+          action,
+          ...(pin
+            ? {
+                mapId: pin.mapId,
+                pinX: pin.pinX,
+                pinY: pin.pinY,
+              }
+            : {}),
+        }),
       });
 
       const body = (await response.json().catch(() => ({}))) as {
@@ -199,9 +234,13 @@ export function NotificationsBell() {
       };
 
       if (!response.ok || !body.notification) {
-        setErrorMessage(
-          body.error?.message ?? "Não foi possível responder à notificação.",
-        );
+        const msg =
+          body.error?.message ?? "Não foi possível responder à notificação.";
+        if (action === "ACCEPT") {
+          setAcceptError(msg);
+        } else {
+          setErrorMessage(msg);
+        }
         return;
       }
 
@@ -228,8 +267,15 @@ export function NotificationsBell() {
       if (!notification.readAt) {
         setUnreadCount((count) => Math.max(0, count - 1));
       }
+      if (action === "ACCEPT") {
+        setAcceptingNotif(null);
+      }
     } catch {
-      setErrorMessage("Erro de conexão ao responder.");
+      if (action === "ACCEPT") {
+        setAcceptError("Erro de conexão ao confirmar empréstimo.");
+      } else {
+        setErrorMessage("Erro de conexão ao responder.");
+      }
     } finally {
       setBusyId(null);
     }
@@ -254,7 +300,7 @@ export function NotificationsBell() {
   }
 
   const canOfferPushSetup =
-    notifyGarageRequests &&
+    (notifyGarageRequests || notifyServiceRequests) &&
     pushConfigured &&
     Boolean(vapidPublicKey) &&
     !pushSubscribed &&
@@ -318,21 +364,40 @@ export function NotificationsBell() {
         </div>
 
         <div className="max-h-[75dvh] space-y-4 overflow-y-auto p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
-          <div className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-3">
-            <label
-              htmlFor="notif-sheet-switch"
-              className="text-xs font-semibold text-slate-800"
-            >
-              Receber pedidos de vaga
-            </label>
-            <SwitchInput
-              id="notif-sheet-switch"
-              checked={notifyGarageRequests}
-              disabled={prefBusy}
-              onChange={(checked) => {
-                void handleTogglePreference(checked);
-              }}
-            />
+          <div className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-3">
+            <div className="flex items-center justify-between gap-3">
+              <label
+                htmlFor="notif-sheet-switch"
+                className="text-xs font-semibold text-slate-800"
+              >
+                Receber pedidos de vaga
+              </label>
+              <SwitchInput
+                id="notif-sheet-switch"
+                checked={notifyGarageRequests}
+                disabled={prefBusy}
+                onChange={(checked) => {
+                  void handleTogglePreference("notifyGarageRequests", checked);
+                }}
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-3 border-t border-slate-200 pt-2">
+              <label
+                htmlFor="notif-sheet-services-switch"
+                className="text-xs font-semibold text-slate-800"
+              >
+                Receber solicitações de serviços
+              </label>
+              <SwitchInput
+                id="notif-sheet-services-switch"
+                checked={notifyServiceRequests}
+                disabled={prefBusy}
+                onChange={(checked) => {
+                  void handleTogglePreference("notifyServiceRequests", checked);
+                }}
+              />
+            </div>
           </div>
 
           {canOfferPushSetup ? (
@@ -399,7 +464,10 @@ export function NotificationsBell() {
                           <button
                             type="button"
                             disabled={isBusy}
-                            onClick={() => handleRespond(item, "ACCEPT")}
+                            onClick={() => {
+                              setAcceptError(null);
+                              setAcceptingNotif(item);
+                            }}
                             className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-teal-700 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-teal-800 disabled:opacity-60"
                           >
                             <HandHelping
@@ -461,15 +529,102 @@ export function NotificationsBell() {
                           Outro morador já ofereceu uma vaga para este pedido.
                         </p>
                       )
-                    ) : (
+                    ) : item.type === "SERVICE_REQUEST" ? (
+                      <div className="space-y-2">
+                        {item.serviceTarget ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const target = item.serviceTarget;
+                              if (!target) return;
+                              if (!item.readAt) {
+                                void handleRespond(item, "READ");
+                              }
+                              setContactTarget({
+                                targetType: "SERVICE",
+                                targetId: target.id,
+                                title: target.title,
+                                authorFirstName: target.authorFirstName,
+                                block: target.authorBlock,
+                                unit: target.authorUnit,
+                                whatsappMasked: target.authorWhatsappMasked,
+                              });
+                            }}
+                            className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+                          >
+                            <MessageCircle
+                              className="h-3.5 w-3.5"
+                              aria-hidden="true"
+                            />
+                            <span>Chamar no WhatsApp</span>
+                          </button>
+                        ) : null}
+                        <div className="flex items-center justify-between gap-2">
+                          <Link
+                            href="/services"
+                            onClick={() => dialogRef.current?.close()}
+                            className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 underline underline-offset-2"
+                          >
+                            <span>Ver em Serviços</span>
+                          </Link>
+                          {!item.readAt ? (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleRespond(item, "READ")}
+                              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100"
+                            >
+                              <Check className="h-3 w-3" aria-hidden="true" />
+                              <span>Lida</span>
+                            </button>
+                          ) : null}
+                        </div>
+                      </div>
+                    ) : item.type === "SERVICE_OFFER_CONTACT" ? (
                       <div className="flex items-center justify-between gap-2">
                         <Link
-                          href="/profile"
+                          href="/services"
                           onClick={() => dialogRef.current?.close()}
                           className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 underline underline-offset-2"
                         >
-                          <span>Ver no Perfil</span>
+                          <span>Ver em Serviços</span>
                         </Link>
+                        {!item.readAt ? (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleRespond(item, "READ")}
+                            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100"
+                          >
+                            <Check className="h-3 w-3" aria-hidden="true" />
+                            <span>Lida</span>
+                          </button>
+                        ) : null}
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-3">
+                          {item.target?.mapId && item.targetId ? (
+                            <Link
+                              href={`/garage?view=map&listingId=${item.targetId}`}
+                              onClick={() => dialogRef.current?.close()}
+                              className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 underline underline-offset-2"
+                            >
+                              <MapPin
+                                className="h-3.5 w-3.5"
+                                aria-hidden="true"
+                              />
+                              <span>Ver vaga na planta</span>
+                            </Link>
+                          ) : null}
+                          <Link
+                            href="/profile"
+                            onClick={() => dialogRef.current?.close()}
+                            className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 underline underline-offset-2"
+                          >
+                            <span>Ver no Perfil</span>
+                          </Link>
+                        </div>
                         {!item.readAt ? (
                           <button
                             type="button"
@@ -490,6 +645,37 @@ export function NotificationsBell() {
           )}
         </div>
       </dialog>
+
+      <OfferGarageSpotDialog
+        open={Boolean(acceptingNotif)}
+        target={
+          acceptingNotif
+            ? {
+                id: acceptingNotif.targetId ?? acceptingNotif.id,
+                title: acceptingNotif.target?.title ?? acceptingNotif.title,
+                availabilityText:
+                  acceptingNotif.target?.availabilityText ??
+                  acceptingNotif.body,
+                requesterName:
+                  acceptingNotif.target?.authorFirstName ?? "Morador",
+                requesterUnit: acceptingNotif.target
+                  ? `${acceptingNotif.target.authorBlock} • ${acceptingNotif.target.authorUnit}`
+                  : "",
+              }
+            : null
+        }
+        submitting={Boolean(busyId)}
+        errorMessage={acceptError}
+        onClose={() => {
+          setAcceptingNotif(null);
+          setAcceptError(null);
+        }}
+        onConfirm={(pin) => {
+          if (acceptingNotif) {
+            void handleRespond(acceptingNotif, "ACCEPT", pin);
+          }
+        }}
+      />
 
       <WhatsAppContactSheet
         target={contactTarget}

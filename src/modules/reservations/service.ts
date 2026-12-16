@@ -29,6 +29,9 @@ export function createReservationsService(
         targetId: parsed.targetId,
         requesterId: params.actor.user.id,
         now: nowFn(),
+        mapId: parsed.mapId ?? null,
+        pinX: parsed.pinX ?? null,
+        pinY: parsed.pinY ?? null,
       });
     },
 

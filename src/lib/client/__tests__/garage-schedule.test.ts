@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   formatGarageSchedule,
+  formatIsoToBrDate,
   getPresetDates,
   getTimePresetRange,
+  maskBrDateInput,
+  maskBrTimeInput,
+  parseBrDateToIso,
   validateGarageSchedule,
 } from "../garage-schedule";
 
@@ -99,5 +103,19 @@ describe("garage-schedule helpers", () => {
         now: wednesday,
       }),
     ).toBe("Sáb, 19/12 (08:00) até Dom, 20/12 (22:00)");
+  });
+
+  it("formats, parses, and masks Brazilian DD/MM/AAAA dates and HH:MM times", () => {
+    expect(formatIsoToBrDate("2026-12-16")).toBe("16/12/2026");
+    expect(formatIsoToBrDate("invalid")).toBe("");
+
+    expect(parseBrDateToIso("16/12/2026")).toBe("2026-12-16");
+    expect(parseBrDateToIso("31/02/2026")).toBeNull();
+    expect(parseBrDateToIso("16/12/26")).toBeNull();
+
+    expect(maskBrDateInput("16122026")).toBe("16/12/2026");
+    expect(maskBrDateInput("16/12")).toBe("16/12");
+    expect(maskBrTimeInput("1430")).toBe("14:30");
+    expect(maskBrTimeInput("08")).toBe("08");
   });
 });
