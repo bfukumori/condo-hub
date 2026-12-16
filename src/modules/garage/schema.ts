@@ -20,7 +20,7 @@ export const createGarageMapInputSchema = z.object({
 
 export const createGarageListingInputSchema = z
   .object({
-    type: z.enum(["MONTHLY", "DAILY", "LOAN", "REQUEST"]),
+    type: z.enum(["MONTHLY", "DAILY", "LOAN", "REQUEST"]).default("REQUEST"),
     title: z
       .string()
       .trim()

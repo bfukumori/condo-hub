@@ -109,6 +109,7 @@ async function JoinCondominiumContent({
         <JoinCondominiumForm
           condominiumSlug={condominium.slug}
           condominiumName={condominium.name}
+          initialWhatsappMasked={securityData.user.whatsappMasked}
         />
       </div>
 

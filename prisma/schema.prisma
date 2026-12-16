@@ -53,6 +53,8 @@ enum ServiceCategory {
   TECNOLOGIA
   PETS
   LIMPEZA
+  SAUDE
+  ESTETICA
   OUTROS
 }
 
@@ -70,6 +72,17 @@ enum ReservationStatus {
   PENDING_OWNER
   CONFIRMED
   CANCELLED
+}
+
+enum NotificationType {
+  GARAGE_LOAN_REQUEST
+  GARAGE_LOAN_ACCEPTED
+}
+
+enum NotificationResponseStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
 }
 
 model Condominium {
@@ -100,14 +113,15 @@ model User {
 }
 
 model Membership {
-  id            String           @id @default(uuid())
-  userId        String
-  condominiumId String
-  block         String
-  unit          String
-  role          MembershipRole   @default(RESIDENT)
-  status        MembershipStatus @default(PENDING)
-  createdAt     DateTime         @default(now())
+  id                   String           @id @default(uuid())
+  userId               String
+  condominiumId        String
+  block                String
+  unit                 String
+  role                 MembershipRole   @default(RESIDENT)
+  status               MembershipStatus @default(PENDING)
+  notifyGarageRequests Boolean          @default(true)
+  createdAt            DateTime         @default(now())
 
   user        User        @relation(fields: [userId], references: [id])
   condominium Condominium @relation(fields: [condominiumId], references: [id])
@@ -175,6 +189,7 @@ model ServicePost {
   title         String
   description   String
   availability  String?
+  priceCents    Int?
   status        ServicePostStatus @default(ACTIVE)
   createdAt     DateTime          @default(now())
 
@@ -202,4 +217,32 @@ model RateLimitBucket {
   updatedAt DateTime @updatedAt
 
   @@index([resetAt])
+}
+
+model Notification {
+  id             String                     @id @default(uuid())
+  condominiumId  String
+  userId         String
+  type           NotificationType
+  title          String
+  body           String
+  targetId       String?
+  responseStatus NotificationResponseStatus @default(PENDING)
+  readAt         DateTime?
+  createdAt      DateTime                   @default(now())
+
+  @@index([userId, condominiumId, createdAt])
+  @@index([userId, condominiumId, readAt])
+  @@index([targetId])
+}
+
+model PushSubscription {
+  id        String   @id @default(uuid())
+  userId    String
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  createdAt DateTime @default(now())
+
+  @@index([userId])
 }

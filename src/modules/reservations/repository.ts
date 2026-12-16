@@ -254,27 +254,24 @@ export function createReservationsRepository(
           });
 
           if (!listing) {
-            throw new AppError("TARGET_NOT_FOUND", 404, "Vaga não encontrada.");
-          }
-          if (listing.type === "REQUEST") {
             throw new AppError(
-              "CANNOT_RESERVE_REQUEST",
-              400,
-              "Pedidos de vaga não podem ser reservados.",
+              "TARGET_NOT_FOUND",
+              404,
+              "Pedido não encontrado.",
             );
           }
           if (listing.authorId === requesterId) {
             throw new AppError(
               "CANNOT_RESERVE_OWN_ITEM",
               400,
-              "Você não pode reservar o próprio anúncio.",
+              "Você não pode aceitar a própria solicitação.",
             );
           }
           if (listing.status !== "AVAILABLE") {
             throw new AppError(
               "ITEM_NOT_AVAILABLE",
               409,
-              "Esta vaga não está mais disponível para reserva.",
+              "Este pedido já recebeu uma oferta de vaga.",
             );
           }
 

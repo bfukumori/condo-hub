@@ -15,6 +15,8 @@ const CATEGORY_OPTIONS: Array<{ value: ServiceCategory; label: string }> = [
   { value: "TECNOLOGIA", label: "Tecnologia" },
   { value: "PETS", label: "Pets" },
   { value: "LIMPEZA", label: "Limpeza" },
+  { value: "SAUDE", label: "Saúde" },
+  { value: "ESTETICA", label: "Estética" },
   { value: "OUTROS", label: "Outros" },
 ];
 
@@ -32,6 +34,7 @@ export function CreateServicePostDialog({
   const [category, setCategory] = useState<ServiceCategory>("MANUTENCAO");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
+  const [priceBrl, setPriceBrl] = useState("");
   const [availability, setAvailability] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -93,9 +96,29 @@ export function CreateServicePostDialog({
     };
   }, [onClose]);
 
+  function parseOptionalPriceCents(): number | null | "invalid" {
+    const trimmed = priceBrl.trim();
+    if (!trimmed) {
+      return null;
+    }
+    const normalized = trimmed.replace(/\s+/g, "").replace(",", ".");
+    const numeric = Number.parseFloat(normalized);
+    if (!Number.isFinite(numeric) || numeric <= 0) {
+      return "invalid";
+    }
+    return Math.round(numeric * 100);
+  }
+
   async function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     setErrorMessage(null);
+
+    const parsedPriceCents = parseOptionalPriceCents();
+    if (parsedPriceCents === "invalid") {
+      setErrorMessage("Informe um preço válido maior que zero ou deixe vazio.");
+      return;
+    }
+
     setSubmitting(true);
 
     try {
@@ -107,6 +130,7 @@ export function CreateServicePostDialog({
           category,
           title,
           description,
+          priceCents: parsedPriceCents,
           availability:
             availability.trim().length > 0 ? availability.trim() : null,
         }),
@@ -126,6 +150,7 @@ export function CreateServicePostDialog({
 
       setTitle("");
       setDescription("");
+      setPriceBrl("");
       setAvailability("");
       setDirection("OFFER");
       setCategory("MANUTENCAO");
@@ -261,22 +286,44 @@ export function CreateServicePostDialog({
           />
         </div>
 
-        <div className="space-y-1.5">
-          <label
-            htmlFor="service-availability"
-            className="block text-xs font-semibold text-slate-700"
-          >
-            Disponibilidade / Horários (opcional)
-          </label>
-          <input
-            id="service-availability"
-            type="text"
-            maxLength={120}
-            value={availability}
-            onChange={(e) => setAvailability(e.target.value)}
-            placeholder="Ex: Seg a Sex após 18h e sábados"
-            className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
-          />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="space-y-1.5">
+            <label
+              htmlFor="service-price"
+              className="block text-xs font-semibold text-slate-700"
+            >
+              {direction === "OFFER"
+                ? "Preço (R$, opcional)"
+                : "Orçamento (R$, opcional)"}
+            </label>
+            <input
+              id="service-price"
+              type="text"
+              inputMode="decimal"
+              value={priceBrl}
+              onChange={(e) => setPriceBrl(e.target.value)}
+              placeholder="Ex: 120,00 (vazio = A combinar)"
+              className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor="service-availability"
+              className="block text-xs font-semibold text-slate-700"
+            >
+              Horários (opcional)
+            </label>
+            <input
+              id="service-availability"
+              type="text"
+              maxLength={120}
+              value={availability}
+              onChange={(e) => setAvailability(e.target.value)}
+              placeholder="Ex: Seg a Sex após 18h"
+              className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+            />
+          </div>
         </div>
 
         <button

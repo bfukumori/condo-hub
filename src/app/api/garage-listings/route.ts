@@ -1,4 +1,5 @@
 import { createGarageService } from "@/modules/garage/service";
+import { createNotificationsService } from "@/modules/notifications/service";
 import { handleRouteError, jsonOk } from "@/shared/http/response";
 import { assertNotBot } from "@/shared/security/bot-protection";
 import { requireApprovedMembership } from "@/shared/security/guards";
@@ -34,6 +35,12 @@ export async function POST(request: Request) {
       actor,
       input: body,
     });
+
+    if (listing.type === "REQUEST") {
+      await createNotificationsService()
+        .notifyGarageRequestCreated({ actor, listing })
+        .catch(() => undefined);
+    }
 
     return jsonOk({ listing }, 201);
   } catch (error) {

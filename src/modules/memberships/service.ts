@@ -20,6 +20,10 @@ export function createMembershipsService(
   const getRepo = () => repo ?? createMembershipsRepository();
 
   return {
+    async listActiveCondominiums(): Promise<CondominiumPublicDto[]> {
+      return getRepo().listActiveCondominiums();
+    },
+
     async getCondominiumBySlug(slug: string): Promise<CondominiumPublicDto> {
       const normalizedSlug = slug.trim().toLowerCase();
       const condominium =
@@ -73,8 +77,22 @@ export function createMembershipsService(
         );
       }
 
-      const whatsappEncrypted = encryptWhatsapp(parsed.whatsapp, encryptionKey);
-      const whatsappMasked = maskWhatsapp(parsed.whatsapp);
+      let whatsappEncrypted: string | undefined;
+      let whatsappMasked: string | undefined;
+
+      if (parsed.whatsapp) {
+        whatsappEncrypted = encryptWhatsapp(parsed.whatsapp, encryptionKey);
+        whatsappMasked = maskWhatsapp(parsed.whatsapp);
+      } else {
+        const hasWhatsapp = await repository.findUserHasWhatsapp(params.userId);
+        if (!hasWhatsapp) {
+          throw new AppError(
+            "VALIDATION_ERROR",
+            400,
+            "Informe um WhatsApp válido com DDD.",
+          );
+        }
+      }
 
       return repository.createOrResubmitPendingMembership({
         userId: params.userId,

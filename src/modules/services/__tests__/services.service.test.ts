@@ -19,6 +19,7 @@ interface StoredPost {
   title: string;
   description: string;
   availability: string | null;
+  priceCents: number | null;
   status: ServicePostStatus;
   createdAt: Date;
 }
@@ -151,6 +152,7 @@ function createFakeServicesRepo() {
       if (data.description !== undefined) found.description = data.description;
       if (data.availability !== undefined)
         found.availability = data.availability;
+      if (data.priceCents !== undefined) found.priceCents = data.priceCents;
       if (data.status !== undefined) found.status = data.status;
       return toDto(found);
     },
@@ -169,14 +171,36 @@ describe("services module", () => {
       actor,
       input: {
         direction: "OFFER",
-        category: "MANUTENCAO",
-        title: "Eletricista residencial",
-        description: "Instalação de tomadas, disjuntores e luminárias.",
+        category: "SAUDE",
+        title: "Fisioterapia domiciliar",
+        description: "Atendimento de fisioterapia ortopédica no apartamento.",
         availability: "Sábados",
+        priceCents: 15000,
       },
     });
     expect(offer.direction).toBe("OFFER");
+    expect(offer.category).toBe("SAUDE");
+    expect(offer.priceCents).toBe(15000);
     expect(offer.status).toBe("ACTIVE");
+
+    const estetica = await service.createPost({
+      actor,
+      input: {
+        direction: "OFFER",
+        category: "ESTETICA",
+        title: "Manicure e design de sobrancelhas",
+        description: "Atendimento com horário marcado.",
+      },
+    });
+    expect(estetica.category).toBe("ESTETICA");
+    expect(estetica.priceCents).toBeNull();
+
+    const updatedEstetica = await service.updatePost({
+      actor,
+      id: estetica.id,
+      input: { priceCents: 8000 },
+    });
+    expect(updatedEstetica.priceCents).toBe(8000);
 
     const request = await service.createPost({
       actor,

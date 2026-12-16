@@ -54,6 +54,16 @@ export const r2EnvSchema = z.object({
   R2_PUBLIC_BASE_URL: z.url("R2_PUBLIC_BASE_URL deve ser uma URL válida."),
 });
 
+export const webPushEnvSchema = z.object({
+  NEXT_PUBLIC_VAPID_PUBLIC_KEY: z.string().trim().min(1),
+  VAPID_PRIVATE_KEY: z.string().trim().min(1),
+  VAPID_SUBJECT: z
+    .string()
+    .trim()
+    .min(1)
+    .default("mailto:contato@tamagolabs.com.br"),
+});
+
 export const fullServerEnvSchema = z.object({
   ...databaseEnvSchema.shape,
   ...securityEnvSchema.shape,
@@ -93,6 +103,26 @@ export function getGoogleOAuthEnv(
 
 export function getR2Env(rawEnv: NodeJS.ProcessEnv = process.env): R2Env {
   return r2EnvSchema.parse(rawEnv);
+}
+
+export interface WebPushEnv {
+  publicKey: string;
+  privateKey: string;
+  subject: string;
+}
+
+export function getWebPushEnv(
+  rawEnv: NodeJS.ProcessEnv = process.env,
+): WebPushEnv | null {
+  const parsed = webPushEnvSchema.safeParse(rawEnv);
+  if (!parsed.success) {
+    return null;
+  }
+  return {
+    publicKey: parsed.data.NEXT_PUBLIC_VAPID_PUBLIC_KEY,
+    privateKey: parsed.data.VAPID_PRIVATE_KEY,
+    subject: parsed.data.VAPID_SUBJECT,
+  };
 }
 
 export function getSuperAdminEmails(

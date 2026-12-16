@@ -7,9 +7,11 @@ import { getPrismaClient } from "@/shared/db/prisma";
 import type { CondominiumPublicDto, MembershipDetailDto } from "./schema";
 
 export interface MembershipsRepository {
+  listActiveCondominiums(): Promise<CondominiumPublicDto[]>;
   findActiveCondominiumBySlug(
     slug: string,
   ): Promise<CondominiumPublicDto | null>;
+  findUserHasWhatsapp(userId: string): Promise<boolean>;
   findMembershipByUserAndCondominium(
     userId: string,
     condominiumId: string,
@@ -20,8 +22,8 @@ export interface MembershipsRepository {
     condominiumId: string;
     block: string;
     unit: string;
-    whatsappEncrypted: string;
-    whatsappMasked: string;
+    whatsappEncrypted?: string;
+    whatsappMasked?: string;
   }): Promise<MembershipDetailDto>;
   listMembershipsByCondominium(params: {
     condominiumId: string;
@@ -101,6 +103,20 @@ export function createMembershipsRepository(
   const prisma = db ?? getPrismaClient();
 
   return {
+    async listActiveCondominiums() {
+      return prisma.condominium.findMany({
+        where: { isActive: true },
+        orderBy: { name: "asc" },
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          cep: true,
+          address: true,
+        },
+      });
+    },
+
     async findActiveCondominiumBySlug(slug) {
       return prisma.condominium.findFirst({
         where: { slug, isActive: true },
@@ -112,6 +128,14 @@ export function createMembershipsRepository(
           address: true,
         },
       });
+    },
+
+    async findUserHasWhatsapp(userId) {
+      const user = await prisma.user.findUnique({
+        where: { id: userId },
+        select: { whatsappEncrypted: true },
+      });
+      return Boolean(user && user.whatsappEncrypted.trim().length > 0);
     },
 
     async findMembershipByUserAndCondominium(userId, condominiumId) {
@@ -138,13 +162,15 @@ export function createMembershipsRepository(
 
     async createOrResubmitPendingMembership(input) {
       const record = await prisma.$transaction(async (tx) => {
-        await tx.user.update({
-          where: { id: input.userId },
-          data: {
-            whatsappEncrypted: input.whatsappEncrypted,
-            whatsappMasked: input.whatsappMasked,
-          },
-        });
+        if (input.whatsappEncrypted && input.whatsappMasked) {
+          await tx.user.update({
+            where: { id: input.userId },
+            data: {
+              whatsappEncrypted: input.whatsappEncrypted,
+              whatsappMasked: input.whatsappMasked,
+            },
+          });
+        }
 
         return tx.membership.upsert({
           where: {

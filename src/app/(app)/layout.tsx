@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { type CSSProperties, type ReactNode, Suspense } from "react";
 import { BottomNav } from "@/components/layout/bottom-nav";
 import { MobileFrame } from "@/components/layout/mobile-frame";
+import { NotificationsBell } from "@/components/notifications/notifications-bell";
 import { PwaInstallBanner } from "@/components/pwa/pwa-install-banner";
 import { AppGateSkeleton } from "@/components/ui/loading-skeletons";
 import { isAppError } from "@/shared/http/errors";
@@ -58,15 +59,18 @@ async function ApprovedAppGate({ children }: { children: ReactNode }) {
           </div>
         </div>
 
-        {ctx.membership.role === "ADMIN" ? (
-          <Link
-            href="/admin"
-            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-800 hover:bg-teal-100"
-          >
-            <Shield className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Admin</span>
-          </Link>
-        ) : null}
+        <div className="flex shrink-0 items-center gap-2">
+          <NotificationsBell />
+          {ctx.membership.role === "ADMIN" ? (
+            <Link
+              href="/admin"
+              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-800 hover:bg-teal-100"
+            >
+              <Shield className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Admin</span>
+            </Link>
+          ) : null}
+        </div>
       </header>
 
       <PwaInstallBanner variant="bar" />
@@ -79,7 +83,9 @@ async function ApprovedAppGate({ children }: { children: ReactNode }) {
                 className="h-3.5 w-3.5 shrink-0 text-amber-700"
                 aria-hidden="true"
               />
-              <span>Cadastre seu WhatsApp para publicar anúncios e vagas.</span>
+              <span>
+                Cadastre seu WhatsApp para pedir vagas e publicar anúncios.
+              </span>
             </span>
             <Link
               href="/profile#whatsapp"

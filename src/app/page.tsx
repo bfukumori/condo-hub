@@ -4,7 +4,8 @@ import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { LogoutButton } from "@/components/auth/logout-button";
 import { MobileFrame } from "@/components/layout/mobile-frame";
-import { InviteCodeForm } from "@/components/memberships/invite-code-form";
+import { JoinCondominiumForm } from "@/components/memberships/join-condominium-form";
+import { createMembershipsService } from "@/modules/memberships/service";
 import {
   createPrismaSecurityLoader,
   isSuperAdminEmail,
@@ -37,6 +38,9 @@ async function HomeRouter() {
     redirect("/pending");
   }
 
+  const activeCondominiums =
+    await createMembershipsService().listActiveCondominiums();
+
   return (
     <div className="flex flex-1 flex-col justify-between px-5 py-8">
       <div className="space-y-6">
@@ -49,16 +53,25 @@ async function HomeRouter() {
             Olá, {data.user.fullName}
           </p>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            Vincule-se ao seu condomínio
+            Complete seu cadastro
           </h1>
           <p className="text-sm leading-relaxed text-slate-600">
-            Para acessar os murais de garagem, classificados e serviços, abra o
-            link de convite enviado pelo síndico ou informe abaixo o código/link
-            do seu condomínio.
+            Informe sua unidade para que a administração libere seu acesso aos
+            murais do condomínio.
           </p>
         </div>
 
-        <InviteCodeForm />
+        {activeCondominiums.length > 0 ? (
+          <JoinCondominiumForm
+            condominiums={activeCondominiums}
+            initialWhatsappMasked={data.user.whatsappMasked}
+          />
+        ) : (
+          <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
+            Nenhum condomínio ativo cadastrado no momento. Entre em contato com
+            a administração.
+          </div>
+        )}
 
         {isSuperAdminEmail(data.user.email) ? (
           <Link

@@ -1,4 +1,6 @@
+import { registerInputSchema } from "@/modules/auth/schema";
 import { createAuthService } from "@/modules/auth/service";
+import { createMembershipsService } from "@/modules/memberships/service";
 import { AppError } from "@/shared/http/errors";
 import { handleRouteError, jsonOk } from "@/shared/http/response";
 import { assertNotBot } from "@/shared/security/bot-protection";
@@ -27,18 +29,49 @@ export async function POST(request: Request) {
     await assertNotBot({ context: "POST /api/auth/register" });
 
     const body: unknown = await request.json();
+    const parsedInput = registerInputSchema.parse(body);
+
     const authService = createAuthService();
-    const result = await authService.registerWithEmail(body);
+    const result = await authService.registerWithEmail(parsedInput);
+
+    let memberships = result.memberships;
+    let activeCondominiumId = result.activeCondominiumId;
+
+    if (parsedInput.condominiumSlug && parsedInput.block && parsedInput.unit) {
+      const membership = await createMembershipsService().requestMembership({
+        userId: result.user.id,
+        input: {
+          condominiumSlug: parsedInput.condominiumSlug,
+          block: parsedInput.block,
+          unit: parsedInput.unit,
+          whatsapp: parsedInput.whatsapp,
+        },
+      });
+      memberships = [
+        {
+          id: membership.id,
+          userId: membership.userId,
+          condominiumId: membership.condominiumId,
+          condominiumName: membership.condominiumName,
+          condominiumSlug: membership.condominiumSlug,
+          block: membership.block,
+          unit: membership.unit,
+          role: membership.role,
+          status: membership.status,
+        },
+      ];
+      activeCondominiumId = membership.condominiumId;
+    }
 
     await setSessionCookie({
       userId: result.user.id,
-      activeCondominiumId: result.activeCondominiumId,
+      activeCondominiumId,
     });
 
     return jsonOk(
       {
         user: result.user,
-        memberships: result.memberships,
+        memberships,
       },
       201,
     );

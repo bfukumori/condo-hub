@@ -144,18 +144,11 @@ function createFakeReservationsRepo() {
       if (!listing) {
         throw new AppError("TARGET_NOT_FOUND", 404, "Anúncio não encontrado.");
       }
-      if (listing.targetType === "GARAGE" && listing.garageType === "REQUEST") {
-        throw new AppError(
-          "CANNOT_RESERVE_REQUEST",
-          400,
-          "Pedidos de vaga não podem ser reservados.",
-        );
-      }
       if (listing.authorId === requesterId) {
         throw new AppError(
           "CANNOT_RESERVE_OWN_ITEM",
           400,
-          "Você não pode reservar o próprio anúncio.",
+          "Você não pode aceitar a própria solicitação.",
         );
       }
       if (listing.expiresAt.getTime() <= now.getTime()) {
@@ -388,39 +381,38 @@ describe("reservations service", () => {
     ).rejects.toMatchObject({ code: "TARGET_NOT_FOUND", statusCode: 404 });
   });
 
-  it("supports GARAGE offer reservation transitions and blocks reserving GARAGE REQUEST posts", async () => {
+  it("supports GARAGE REQUEST acceptance transitions and blocks self-acceptance", async () => {
     const { listings, repository } = createFakeReservationsRepo();
     const service = createReservationsService(repository, () => validNow);
 
     const owner = makeActor("owner-1", "condo-1");
     const resident = makeActor("resident-a", "condo-1");
-    const garageOfferId = "33333333-3333-4333-8333-333333333333";
     const garageRequestId = "44444444-4444-4444-8444-444444444444";
 
     await expect(
       service.createReservation({
-        actor: resident,
+        actor: owner,
         input: { targetType: "GARAGE", targetId: garageRequestId },
       }),
     ).rejects.toMatchObject({
-      code: "CANNOT_RESERVE_REQUEST",
+      code: "CANNOT_RESERVE_OWN_ITEM",
       statusCode: 400,
     });
 
-    const reserved = await service.createReservation({
+    const accepted = await service.createReservation({
       actor: resident,
-      input: { targetType: "GARAGE", targetId: garageOfferId },
+      input: { targetType: "GARAGE", targetId: garageRequestId },
     });
-    expect(reserved.targetType).toBe("GARAGE");
-    expect(reserved.targetStatus).toBe("RESERVED");
+    expect(accepted.targetType).toBe("GARAGE");
+    expect(accepted.targetStatus).toBe("RESERVED");
 
     const cancelled = await service.reviewReservation({
       actor: owner,
-      reservationId: reserved.id,
+      reservationId: accepted.id,
       input: { action: "CANCEL" },
     });
     expect(cancelled.targetStatus).toBe("AVAILABLE");
-    expect(listings.find((l) => l.id === garageOfferId)?.status).toBe(
+    expect(listings.find((l) => l.id === garageRequestId)?.status).toBe(
       "AVAILABLE",
     );
   });

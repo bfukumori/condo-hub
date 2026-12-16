@@ -24,8 +24,15 @@ export const requestMembershipInputSchema = z.object({
   whatsapp: z
     .string()
     .trim()
-    .min(10, "Informe um WhatsApp válido com DDD.")
-    .max(25, "Número de WhatsApp inválido."),
+    .transform((v) => (v.length === 0 ? undefined : v))
+    .pipe(
+      z
+        .string()
+        .min(10, "Informe um WhatsApp válido com DDD.")
+        .max(25, "Número de WhatsApp inválido.")
+        .optional(),
+    )
+    .optional(),
 });
 
 export const reviewMembershipInputSchema = z.object({

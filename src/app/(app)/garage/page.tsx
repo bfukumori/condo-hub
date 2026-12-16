@@ -8,7 +8,7 @@ import { createReservationsService } from "@/modules/reservations/service";
 import { requireApprovedMembership } from "@/shared/security/guards";
 
 export const metadata: Metadata = {
-  title: "Garagem",
+  title: "Empréstimo de Vagas",
 };
 
 async function GarageContent() {
@@ -24,7 +24,7 @@ async function GarageContent() {
 
   const [initialMaps, initialListings, reservations] = await Promise.all([
     garageService.listMaps({ actor }),
-    garageService.listActiveListings({ actor }),
+    garageService.listActiveListings({ actor, query: { type: "REQUEST" } }),
     reservationsService.listMyReservations({ actor }),
   ]);
 

@@ -37,6 +37,8 @@ export function createServicesService(repo?: ServicesRepository) {
           parsed.availability && parsed.availability.length > 0
             ? parsed.availability
             : null,
+        priceCents:
+          parsed.priceCents && parsed.priceCents > 0 ? parsed.priceCents : null,
       });
     },
 
@@ -141,11 +143,23 @@ export function createServicesService(repo?: ServicesRepository) {
         );
       }
 
+      const normalizedData = {
+        ...parsed,
+        ...(parsed.priceCents !== undefined
+          ? {
+              priceCents:
+                parsed.priceCents && parsed.priceCents > 0
+                  ? parsed.priceCents
+                  : null,
+            }
+          : {}),
+      };
+
       const updated = await repository.updatePostByAuthorInCondominium({
         id: params.id,
         condominiumId: params.actor.condominiumId,
         authorId: params.actor.user.id,
-        data: parsed,
+        data: normalizedData,
       });
 
       if (!updated) {

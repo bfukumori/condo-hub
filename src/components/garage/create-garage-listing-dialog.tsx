@@ -1,17 +1,31 @@
 "use client";
 
-import { X } from "lucide-react";
+import { CalendarClock, X } from "lucide-react";
 import { type SubmitEvent, useEffect, useRef, useState } from "react";
-import type { GarageListingType } from "@/generated/prisma/client";
 import type { PinCoordinates } from "@/lib/client/floor-plan";
+import {
+  type DayPreset,
+  formatGarageSchedule,
+  getPresetDates,
+  getTimePresetRange,
+  type TimePreset,
+  validateGarageSchedule,
+} from "@/lib/client/garage-schedule";
 import type { GarageListingDto, GarageMapDto } from "@/modules/garage/schema";
 import { GarageFloorPlan } from "./garage-floor-plan";
 
-const MODALITY_OPTIONS: Array<{ value: GarageListingType; label: string }> = [
-  { value: "MONTHLY", label: "Mensal" },
-  { value: "DAILY", label: "Diária" },
-  { value: "LOAN", label: "Empréstimo" },
-  { value: "REQUEST", label: "Pedido de Vaga" },
+const DAY_PRESETS: Array<{ key: DayPreset; label: string }> = [
+  { key: "today", label: "Hoje" },
+  { key: "tomorrow", label: "Amanhã" },
+  { key: "weekend", label: "Fim de semana" },
+  { key: "custom", label: "Outra data" },
+];
+
+const TIME_PRESETS: Array<{ key: TimePreset; label: string }> = [
+  { key: "morning", label: "Manhã (08–12h)" },
+  { key: "afternoon", label: "Tarde (13–18h)" },
+  { key: "evening", label: "Noite (18–23h)" },
+  { key: "all-day", label: "Dia todo (08–22h)" },
 ];
 
 export function CreateGarageListingDialog({
@@ -26,10 +40,17 @@ export function CreateGarageListingDialog({
   onCreated: (listing: GarageListingDto) => void;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const [type, setType] = useState<GarageListingType>("MONTHLY");
+  const initialDates = getPresetDates("today");
+  const initialTimes = getTimePresetRange("afternoon");
+
   const [title, setTitle] = useState("");
-  const [priceBrl, setPriceBrl] = useState("");
-  const [availabilityText, setAvailabilityText] = useState("");
+  const [dayPreset, setDayPreset] = useState<DayPreset>("today");
+  const [timePreset, setTimePreset] = useState<TimePreset | null>("afternoon");
+  const [startDate, setStartDate] = useState(initialDates.startDate);
+  const [endDate, setEndDate] = useState(initialDates.endDate);
+  const [multiDay, setMultiDay] = useState(initialDates.multiDay);
+  const [startTime, setStartTime] = useState(initialTimes.startTime);
+  const [endTime, setEndTime] = useState(initialTimes.endTime);
   const [notes, setNotes] = useState("");
   const [selectedMapId, setSelectedMapId] = useState<string>("");
   const [selectedPin, setSelectedPin] = useState<PinCoordinates | null>(null);
@@ -94,35 +115,72 @@ export function CreateGarageListingDialog({
   }, [onClose]);
 
   const selectedMap = maps.find((m) => m.id === selectedMapId) ?? null;
-  const requiresPrice = type === "MONTHLY" || type === "DAILY";
+  const resolvedEndDate = multiDay ? endDate : startDate;
+  const schedulePreview = formatGarageSchedule({
+    startDate,
+    endDate: resolvedEndDate,
+    startTime,
+    endTime,
+  });
 
-  function parsePriceCents(): number | null {
-    if (type === "LOAN") {
-      return 0;
+  function applyDayPreset(preset: DayPreset) {
+    setDayPreset(preset);
+    if (preset === "custom") {
+      return;
     }
-    if (type === "REQUEST" && priceBrl.trim().length === 0) {
-      return null;
-    }
-    const normalized = priceBrl.replace(/\s+/g, "").replace(",", ".");
-    const numeric = Number.parseFloat(normalized);
-    if (!Number.isFinite(numeric) || numeric <= 0) {
-      return -1;
-    }
-    return Math.round(numeric * 100);
+    const next = getPresetDates(preset);
+    setStartDate(next.startDate);
+    setEndDate(next.endDate);
+    setMultiDay(next.multiDay);
+  }
+
+  function applyTimePreset(preset: TimePreset) {
+    setTimePreset(preset);
+    const next = getTimePresetRange(preset);
+    setStartTime(next.startTime);
+    setEndTime(next.endTime);
+  }
+
+  function resetForm() {
+    const freshDates = getPresetDates("today");
+    const freshTimes = getTimePresetRange("afternoon");
+    setTitle("");
+    setDayPreset("today");
+    setTimePreset("afternoon");
+    setStartDate(freshDates.startDate);
+    setEndDate(freshDates.endDate);
+    setMultiDay(freshDates.multiDay);
+    setStartTime(freshTimes.startTime);
+    setEndTime(freshTimes.endTime);
+    setNotes("");
+    setSelectedMapId("");
+    setSelectedPin(null);
   }
 
   async function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     setErrorMessage(null);
 
-    const priceCents = parsePriceCents();
-    if (requiresPrice && (priceCents === null || priceCents <= 0)) {
-      setErrorMessage("Informe um valor válido maior que zero.");
+    const scheduleError = validateGarageSchedule({
+      startDate,
+      endDate: resolvedEndDate,
+      startTime,
+      endTime,
+    });
+    if (scheduleError) {
+      setErrorMessage(scheduleError);
+      return;
+    }
+
+    if (!schedulePreview) {
+      setErrorMessage("Informe os dias e horários desejados.");
       return;
     }
 
     if (selectedMap && !selectedPin) {
-      setErrorMessage("Toque na planta para marcar a posição da vaga.");
+      setErrorMessage(
+        "Toque na planta para marcar a região desejada ou remova a planta.",
+      );
       return;
     }
 
@@ -132,10 +190,10 @@ export function CreateGarageListingDialog({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          type,
+          type: "REQUEST",
           title,
-          priceCents: priceCents === -1 ? null : priceCents,
-          availabilityText,
+          priceCents: null,
+          availabilityText: schedulePreview,
           notes: notes.trim().length > 0 ? notes.trim() : null,
           mapId: selectedMap ? selectedMap.id : null,
           pinX: selectedMap && selectedPin ? selectedPin.pinX : null,
@@ -150,22 +208,16 @@ export function CreateGarageListingDialog({
 
       if (!response.ok || !body.listing) {
         setErrorMessage(
-          body.error?.message ?? "Não foi possível publicar o anúncio de vaga.",
+          body.error?.message ?? "Não foi possível enviar o pedido de vaga.",
         );
         return;
       }
 
-      setTitle("");
-      setPriceBrl("");
-      setAvailabilityText("");
-      setNotes("");
-      setSelectedMapId("");
-      setSelectedPin(null);
-      setType("MONTHLY");
+      resetForm();
       onCreated(body.listing);
       dialogRef.current?.close();
     } catch {
-      setErrorMessage("Erro de conexão ao publicar vaga.");
+      setErrorMessage("Erro de conexão ao enviar pedido de vaga.");
     } finally {
       setSubmitting(false);
     }
@@ -182,7 +234,7 @@ export function CreateGarageListingDialog({
           id="create-garage-title"
           className="text-base font-bold text-slate-900"
         >
-          Anunciar vaga ou pedido
+          Pedir vaga emprestada
         </h1>
         <button
           type="button"
@@ -204,32 +256,6 @@ export function CreateGarageListingDialog({
           </div>
         ) : null}
 
-        <div className="grid grid-cols-2 gap-2">
-          {MODALITY_OPTIONS.map((option) => (
-            <button
-              key={option.value}
-              type="button"
-              onClick={() => {
-                setType(option.value);
-                if (option.value === "LOAN") {
-                  setPriceBrl("");
-                }
-                if (option.value === "REQUEST") {
-                  setSelectedMapId("");
-                  setSelectedPin(null);
-                }
-              }}
-              className={`rounded-xl border px-3 py-2 text-xs font-semibold transition-colors ${
-                type === option.value
-                  ? "border-teal-700 bg-teal-50 text-teal-800"
-                  : "border-slate-200 bg-white text-slate-600"
-              }`}
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
-
         <div className="space-y-1.5">
           <label
             htmlFor="garage-title"
@@ -245,62 +271,175 @@ export function CreateGarageListingDialog({
             maxLength={120}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder={
-              type === "REQUEST"
-                ? "Ex: Procuro vaga coberta para carro pequeno"
-                : "Ex: Vaga 42 coberta — Subsolo 1"
-            }
+            placeholder="Ex: Preciso de uma vaga para visita"
             className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
           />
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
-          <div className="space-y-1.5">
-            <label
-              htmlFor="garage-availability"
-              className="block text-xs font-semibold text-slate-700"
-            >
-              Disponibilidade
-            </label>
-            <input
-              id="garage-availability"
-              type="text"
-              required
-              minLength={2}
-              maxLength={120}
-              value={availabilityText}
-              onChange={(e) => setAvailabilityText(e.target.value)}
-              placeholder="Ex: Imediato / Finais de semana"
-              className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
-            />
+        <div className="space-y-2.5 rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5">
+          <p className="text-xs font-semibold text-slate-800">
+            Quando você precisa?
+          </p>
+
+          <div className="flex flex-wrap gap-1.5">
+            {DAY_PRESETS.map((preset) => (
+              <button
+                key={preset.key}
+                type="button"
+                onClick={() => applyDayPreset(preset.key)}
+                className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
+                  dayPreset === preset.key
+                    ? "bg-teal-700 text-white"
+                    : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                }`}
+              >
+                {preset.label}
+              </button>
+            ))}
           </div>
 
-          {type !== "LOAN" ? (
-            <div className="space-y-1.5">
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="space-y-1">
               <label
-                htmlFor="garage-price"
-                className="block text-xs font-semibold text-slate-700"
+                htmlFor="garage-start-date"
+                className="block text-[11px] font-medium text-slate-600"
               >
-                {type === "REQUEST" ? "Orçamento (opcional)" : "Valor (R$)"}
+                {multiDay ? "Data inicial" : "Dia"}
               </label>
               <input
-                id="garage-price"
-                type="text"
-                inputMode="decimal"
-                required={requiresPrice}
-                value={priceBrl}
-                onChange={(e) => setPriceBrl(e.target.value)}
-                placeholder={type === "DAILY" ? "30,00" : "250,00"}
-                className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                id="garage-start-date"
+                type="date"
+                required
+                value={startDate}
+                onChange={(e) => {
+                  setDayPreset("custom");
+                  setStartDate(e.target.value);
+                  if (!multiDay || e.target.value > endDate) {
+                    setEndDate(e.target.value);
+                  }
+                }}
+                className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
               />
             </div>
-          ) : (
-            <div className="flex items-end">
-              <div className="w-full rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-center text-xs font-semibold text-emerald-800">
-                Empréstimo gratuito
+
+            {multiDay ? (
+              <div className="space-y-1">
+                <label
+                  htmlFor="garage-end-date"
+                  className="block text-[11px] font-medium text-slate-600"
+                >
+                  Data final
+                </label>
+                <input
+                  id="garage-end-date"
+                  type="date"
+                  required
+                  min={startDate}
+                  value={endDate}
+                  onChange={(e) => {
+                    setDayPreset("custom");
+                    setEndDate(e.target.value);
+                  }}
+                  className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                />
               </div>
+            ) : (
+              <div className="flex items-end">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMultiDay(true);
+                    setEndDate(startDate);
+                  }}
+                  className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-teal-700 hover:bg-teal-50"
+                >
+                  + Mais de um dia
+                </button>
+              </div>
+            )}
+          </div>
+
+          {multiDay ? (
+            <button
+              type="button"
+              onClick={() => {
+                setMultiDay(false);
+                setEndDate(startDate);
+              }}
+              className="text-[11px] font-medium text-slate-500 underline underline-offset-2 hover:text-slate-700"
+            >
+              Usar apenas um dia
+            </button>
+          ) : null}
+
+          <div className="flex flex-wrap gap-1.5 pt-1">
+            {TIME_PRESETS.map((preset) => (
+              <button
+                key={preset.key}
+                type="button"
+                onClick={() => applyTimePreset(preset.key)}
+                className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                  timePreset === preset.key
+                    ? "bg-teal-100 text-teal-900 ring-1 ring-teal-700/30"
+                    : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
+                }`}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="space-y-1">
+              <label
+                htmlFor="garage-start-time"
+                className="block text-[11px] font-medium text-slate-600"
+              >
+                Das
+              </label>
+              <input
+                id="garage-start-time"
+                type="time"
+                required
+                value={startTime}
+                onChange={(e) => {
+                  setTimePreset(null);
+                  setStartTime(e.target.value);
+                }}
+                className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+              />
             </div>
-          )}
+
+            <div className="space-y-1">
+              <label
+                htmlFor="garage-end-time"
+                className="block text-[11px] font-medium text-slate-600"
+              >
+                Até
+              </label>
+              <input
+                id="garage-end-time"
+                type="time"
+                required
+                value={endTime}
+                onChange={(e) => {
+                  setTimePreset(null);
+                  setEndTime(e.target.value);
+                }}
+                className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+              />
+            </div>
+          </div>
+
+          {schedulePreview ? (
+            <div className="flex items-center gap-2 rounded-xl border border-teal-200 bg-teal-50/80 px-3 py-2 text-xs font-medium text-teal-900">
+              <CalendarClock
+                className="h-4 w-4 shrink-0 text-teal-700"
+                aria-hidden="true"
+              />
+              <span>{schedulePreview}</span>
+            </div>
+          ) : null}
         </div>
 
         <div className="space-y-1.5">
@@ -316,18 +455,18 @@ export function CreateGarageListingDialog({
             maxLength={1000}
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
-            placeholder="Ex: Vaga próxima ao elevador da Torre A, cabe SUV."
+            placeholder="Ex: Carro pequeno, visita de família, qualquer bloco ajuda!"
             className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
           />
         </div>
 
-        {type !== "REQUEST" && maps.length > 0 ? (
+        {maps.length > 0 ? (
           <div className="space-y-2.5">
             <label
               htmlFor="garage-map-select"
               className="block text-xs font-semibold text-slate-700"
             >
-              Marcar na planta (opcional)
+              Marcar região preferida na planta (opcional)
             </label>
             <select
               id="garage-map-select"
@@ -358,13 +497,19 @@ export function CreateGarageListingDialog({
           </div>
         ) : null}
 
-        <button
-          type="submit"
-          disabled={submitting}
-          className="w-full rounded-xl bg-teal-700 px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-teal-800 disabled:opacity-60"
-        >
-          {submitting ? "Publicando..." : "Publicar na Garagem"}
-        </button>
+        <div className="space-y-2">
+          <button
+            type="submit"
+            disabled={submitting}
+            className="w-full rounded-xl bg-teal-700 px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-teal-800 disabled:opacity-60"
+          >
+            {submitting ? "Enviando pedido..." : "Enviar pedido aos vizinhos"}
+          </button>
+          <p className="text-center text-[11px] text-slate-500">
+            Vizinhos com alertas ativos receberão uma notificação para
+            responder.
+          </p>
+        </div>
       </form>
     </dialog>
   );

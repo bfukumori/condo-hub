@@ -16,6 +16,7 @@ export interface ServicesRepository {
     title: string;
     description: string;
     availability: string | null;
+    priceCents: number | null;
   }): Promise<ServicePostDto>;
   listActiveByCondominium(params: {
     condominiumId: string;
@@ -46,6 +47,7 @@ export interface ServicesRepository {
       title?: string;
       description?: string;
       availability?: string | null;
+      priceCents?: number | null;
       status?: ServicePostStatus;
     };
   }): Promise<ServicePostDto | null>;
@@ -60,6 +62,7 @@ interface RawServicePostRow {
   title: string;
   description: string;
   availability: string | null;
+  priceCents: number | null;
   status: ServicePostStatus;
   createdAt: Date;
 }
@@ -92,6 +95,7 @@ function mapServicePostDto(
     title: row.title,
     description: row.description,
     availability: row.availability,
+    priceCents: row.priceCents,
     status: row.status,
     createdAt: row.createdAt.toISOString(),
     author: authors.get(row.authorId) ?? fallbackAuthor(row.authorId),
@@ -156,6 +160,7 @@ export function createServicesRepository(
           title: input.title,
           description: input.description,
           availability: input.availability,
+          priceCents: input.priceCents,
           status: "ACTIVE",
         },
       });

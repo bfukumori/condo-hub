@@ -24,6 +24,8 @@ const CATEGORY_LABELS: Record<ServiceCategory, string> = {
   TECNOLOGIA: "Tecnologia",
   PETS: "Pets",
   LIMPEZA: "Limpeza",
+  SAUDE: "Saúde",
+  ESTETICA: "Estética",
   OUTROS: "Outros",
 };
 
@@ -35,8 +37,20 @@ const CATEGORY_FILTERS: Array<{ key: CategoryFilter; label: string }> = [
   { key: "TECNOLOGIA", label: "Tecnologia" },
   { key: "PETS", label: "Pets" },
   { key: "LIMPEZA", label: "Limpeza" },
+  { key: "SAUDE", label: "Saúde" },
+  { key: "ESTETICA", label: "Estética" },
   { key: "OUTROS", label: "Outros" },
 ];
+
+function formatServicePrice(priceCents: number | null): string {
+  if (!priceCents || priceCents <= 0) {
+    return "A combinar";
+  }
+  return (priceCents / 100).toLocaleString("pt-BR", {
+    style: "currency",
+    currency: "BRL",
+  });
+}
 
 export function ServicesBoard({
   currentUserId,
@@ -194,9 +208,14 @@ export function ServicesBoard({
                 </div>
 
                 <div className="space-y-1">
-                  <h2 className="text-base font-bold text-slate-900">
-                    {post.title}
-                  </h2>
+                  <div className="flex items-start justify-between gap-2">
+                    <h2 className="text-base font-bold text-slate-900">
+                      {post.title}
+                    </h2>
+                    <span className="shrink-0 text-sm font-bold text-teal-800">
+                      {formatServicePrice(post.priceCents)}
+                    </span>
+                  </div>
                   <p className="text-sm leading-relaxed text-slate-600">
                     {post.description}
                   </p>

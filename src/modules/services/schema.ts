@@ -13,6 +13,8 @@ export const SERVICE_CATEGORIES = [
   "TECNOLOGIA",
   "PETS",
   "LIMPEZA",
+  "SAUDE",
+  "ESTETICA",
   "OUTROS",
 ] as const;
 
@@ -33,6 +35,12 @@ export const createServicePostInputSchema = z.object({
     .string()
     .trim()
     .max(120, "Texto de disponibilidade muito longo.")
+    .nullable()
+    .optional(),
+  priceCents: z
+    .number()
+    .int("O valor deve ser inteiro em centavos.")
+    .nonnegative("O valor não pode ser negativo.")
     .nullable()
     .optional(),
 });
@@ -67,6 +75,12 @@ export const updateServicePostInputSchema = z.object({
     .max(120, "Texto de disponibilidade muito longo.")
     .nullable()
     .optional(),
+  priceCents: z
+    .number()
+    .int("O valor deve ser inteiro em centavos.")
+    .nonnegative("O valor não pode ser negativo.")
+    .nullable()
+    .optional(),
   status: z.enum(["ACTIVE", "CLOSED"]).optional(),
 });
 
@@ -95,6 +109,7 @@ export interface ServicePostDto {
   title: string;
   description: string;
   availability: string | null;
+  priceCents: number | null;
   status: ServicePostStatus;
   createdAt: string;
   author: ServiceAuthorDto;

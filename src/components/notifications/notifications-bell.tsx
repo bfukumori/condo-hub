@@ -1,0 +1,500 @@
+"use client";
+
+import {
+  Bell,
+  BellRing,
+  Check,
+  CheckCircle2,
+  HandHelping,
+  MessageCircle,
+  X,
+} from "lucide-react";
+import Link from "next/link";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  WhatsAppContactSheet,
+  type WhatsAppContactTarget,
+} from "@/components/contacts/whatsapp-contact-sheet";
+import { SwitchInput } from "@/components/ui/switch-input";
+import {
+  getCurrentPushSubscription,
+  isWebPushSupported,
+  subscribeToWebPush,
+} from "@/lib/client/push-notifications";
+import type {
+  NotificationItemDto,
+  NotificationsListDto,
+} from "@/modules/notifications/schema";
+
+export function NotificationsBell() {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const [open, setOpen] = useState(false);
+  const [notifications, setNotifications] = useState<NotificationItemDto[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [notifyGarageRequests, setNotifyGarageRequests] = useState(true);
+  const [pushConfigured, setPushConfigured] = useState(false);
+  const [vapidPublicKey, setVapidPublicKey] = useState<string | null>(null);
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [prefBusy, setPrefBusy] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [contactTarget, setContactTarget] =
+    useState<WhatsAppContactTarget | null>(null);
+
+  const loadNotifications = useCallback(async () => {
+    try {
+      const response = await fetch("/api/notifications", { cache: "no-store" });
+      if (!response.ok) {
+        return;
+      }
+      const data = (await response.json()) as NotificationsListDto;
+      setNotifications(data.notifications);
+      setUnreadCount(data.unreadCount);
+      setNotifyGarageRequests(data.notifyGarageRequests);
+      setPushConfigured(data.pushConfigured);
+      setVapidPublicKey(data.vapidPublicKey);
+    } catch {
+      // Ignore transient network errors when polling unread count.
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadNotifications();
+
+    if (isWebPushSupported()) {
+      void getCurrentPushSubscription().then((sub) => {
+        setPushSubscribed(Boolean(sub));
+      });
+    }
+
+    const handleFocus = () => {
+      void loadNotifications();
+    };
+    window.addEventListener("focus", handleFocus);
+    return () => window.removeEventListener("focus", handleFocus);
+  }, [loadNotifications]);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) {
+      return;
+    }
+
+    dialog.setAttribute("closedby", "any");
+
+    if (open && !dialog.open) {
+      setErrorMessage(null);
+      dialog.showModal();
+      void loadNotifications();
+    } else if (!open && dialog.open) {
+      dialog.close();
+    }
+  }, [open, loadNotifications]);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) {
+      return;
+    }
+
+    const handleClose = () => setOpen(false);
+    dialog.addEventListener("close", handleClose);
+
+    if ("closedBy" in HTMLDialogElement.prototype) {
+      return () => dialog.removeEventListener("close", handleClose);
+    }
+
+    const isOutside = (event: PointerEvent) => {
+      const rect = dialog.getBoundingClientRect();
+      return (
+        event.clientX < rect.left ||
+        event.clientX > rect.right ||
+        event.clientY < rect.top ||
+        event.clientY > rect.bottom
+      );
+    };
+
+    let pressedOutside = false;
+    const handlePointerDown = (event: PointerEvent) => {
+      pressedOutside = isOutside(event);
+    };
+    const handlePointerUp = (event: PointerEvent) => {
+      if (pressedOutside && isOutside(event)) {
+        dialog.close();
+      }
+      pressedOutside = false;
+    };
+
+    dialog.addEventListener("pointerdown", handlePointerDown);
+    dialog.addEventListener("pointerup", handlePointerUp);
+
+    return () => {
+      dialog.removeEventListener("close", handleClose);
+      dialog.removeEventListener("pointerdown", handlePointerDown);
+      dialog.removeEventListener("pointerup", handlePointerUp);
+    };
+  }, []);
+
+  async function handleTogglePreference(nextValue: boolean) {
+    setPrefBusy(true);
+    setErrorMessage(null);
+    setNotifyGarageRequests(nextValue);
+
+    try {
+      const response = await fetch("/api/notifications/preferences", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ notifyGarageRequests: nextValue }),
+      });
+      if (!response.ok) {
+        setNotifyGarageRequests(!nextValue);
+        setErrorMessage("Não foi possível atualizar sua preferência.");
+      }
+    } catch {
+      setNotifyGarageRequests(!nextValue);
+      setErrorMessage("Erro de conexão ao salvar preferência.");
+    } finally {
+      setPrefBusy(false);
+    }
+  }
+
+  async function handleEnablePush() {
+    if (!vapidPublicKey) {
+      return;
+    }
+    setPushBusy(true);
+    setErrorMessage(null);
+    try {
+      await subscribeToWebPush(vapidPublicKey);
+      setPushSubscribed(true);
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : "Não foi possível ativar notificações no celular.",
+      );
+    } finally {
+      setPushBusy(false);
+    }
+  }
+
+  async function handleRespond(
+    notification: NotificationItemDto,
+    action: "ACCEPT" | "DECLINE" | "READ",
+  ) {
+    setBusyId(notification.id);
+    setErrorMessage(null);
+
+    try {
+      const response = await fetch(`/api/notifications/${notification.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+
+      const body = (await response.json().catch(() => ({}))) as {
+        notification?: NotificationItemDto;
+        error?: { message?: string };
+      };
+
+      if (!response.ok || !body.notification) {
+        setErrorMessage(
+          body.error?.message ?? "Não foi possível responder à notificação.",
+        );
+        return;
+      }
+
+      const updated = body.notification;
+      setNotifications((prev) =>
+        prev.map((item) => {
+          if (item.id === updated.id) {
+            return updated;
+          }
+          if (
+            action === "ACCEPT" &&
+            updated.targetId &&
+            item.targetId === updated.targetId &&
+            item.target
+          ) {
+            return {
+              ...item,
+              target: { ...item.target, status: "RESERVED" },
+            };
+          }
+          return item;
+        }),
+      );
+      if (!notification.readAt) {
+        setUnreadCount((count) => Math.max(0, count - 1));
+      }
+    } catch {
+      setErrorMessage("Erro de conexão ao responder.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleMarkAllRead() {
+    try {
+      const response = await fetch("/api/notifications/read-all", {
+        method: "POST",
+      });
+      if (!response.ok) {
+        return;
+      }
+      const nowIso = new Date().toISOString();
+      setNotifications((prev) =>
+        prev.map((n) => (n.readAt ? n : { ...n, readAt: nowIso })),
+      );
+      setUnreadCount(0);
+    } catch {
+      // Ignore transient errors.
+    }
+  }
+
+  const canOfferPushSetup =
+    notifyGarageRequests &&
+    pushConfigured &&
+    Boolean(vapidPublicKey) &&
+    !pushSubscribed &&
+    isWebPushSupported();
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        aria-label={
+          unreadCount > 0
+            ? `Notificações (${unreadCount} não lidas)`
+            : "Notificações"
+        }
+        className="relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-700 transition-colors hover:bg-slate-50"
+      >
+        <Bell className="h-4 w-4" aria-hidden="true" />
+        {unreadCount > 0 ? (
+          <span className="absolute -top-1 -right-1 inline-flex min-w-4.5 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
+            {unreadCount > 9 ? "9+" : unreadCount}
+          </span>
+        ) : null}
+      </button>
+
+      <dialog
+        ref={dialogRef}
+        aria-labelledby="notifications-sheet-title"
+        className="mt-auto mb-0 mx-auto w-full max-w-md rounded-t-3xl border border-slate-200 bg-white p-0 shadow-2xl"
+      >
+        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+          <div className="flex items-center gap-2">
+            <Bell className="h-5 w-5 text-teal-700" aria-hidden="true" />
+            <h1
+              id="notifications-sheet-title"
+              className="text-base font-bold text-slate-900"
+            >
+              Notificações
+            </h1>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {unreadCount > 0 ? (
+              <button
+                type="button"
+                onClick={handleMarkAllRead}
+                className="rounded-lg px-2 py-1 text-xs font-semibold text-teal-700 hover:bg-teal-50"
+              >
+                Marcar lidas
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => dialogRef.current?.close()}
+              aria-label="Fechar"
+              className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+            >
+              <X className="h-5 w-5" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+
+        <div className="max-h-[75dvh] space-y-4 overflow-y-auto p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+          <div className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-3">
+            <label
+              htmlFor="notif-sheet-switch"
+              className="text-xs font-semibold text-slate-800"
+            >
+              Receber pedidos de vaga
+            </label>
+            <SwitchInput
+              id="notif-sheet-switch"
+              checked={notifyGarageRequests}
+              disabled={prefBusy}
+              onChange={(checked) => {
+                void handleTogglePreference(checked);
+              }}
+            />
+          </div>
+
+          {canOfferPushSetup ? (
+            <button
+              type="button"
+              disabled={pushBusy}
+              onClick={handleEnablePush}
+              className="flex w-full items-center justify-center gap-2 rounded-xl border border-teal-200 bg-teal-50 px-3.5 py-2.5 text-xs font-semibold text-teal-900 transition-colors hover:bg-teal-100 disabled:opacity-60"
+            >
+              <BellRing className="h-4 w-4" aria-hidden="true" />
+              <span>
+                {pushBusy
+                  ? "Ativando alertas..."
+                  : "Ativar alertas no celular (Push)"}
+              </span>
+            </button>
+          ) : null}
+
+          {errorMessage ? (
+            <div
+              role="alert"
+              className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700"
+            >
+              {errorMessage}
+            </div>
+          ) : null}
+
+          {notifications.length === 0 ? (
+            <p className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 px-4 py-8 text-center text-xs text-slate-500">
+              Nenhuma notificação por enquanto.
+            </p>
+          ) : (
+            <ul className="space-y-3">
+              {notifications.map((item) => {
+                const isBusy = busyId === item.id;
+                const isLoanRequest = item.type === "GARAGE_LOAN_REQUEST";
+                const isAvailable = item.target?.status === "AVAILABLE";
+                const canRespond =
+                  isLoanRequest &&
+                  item.responseStatus === "PENDING" &&
+                  isAvailable;
+
+                return (
+                  <li
+                    key={item.id}
+                    className={`space-y-2.5 rounded-2xl border p-3.5 ${
+                      item.readAt
+                        ? "border-slate-200 bg-white"
+                        : "border-teal-200 bg-teal-50/40"
+                    }`}
+                  >
+                    <div className="space-y-1">
+                      <p className="text-xs font-bold text-slate-900">
+                        {item.title}
+                      </p>
+                      <p className="text-xs leading-relaxed text-slate-600">
+                        {item.body}
+                      </p>
+                    </div>
+
+                    {isLoanRequest ? (
+                      canRespond ? (
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleRespond(item, "ACCEPT")}
+                            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-teal-700 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-teal-800 disabled:opacity-60"
+                          >
+                            <HandHelping
+                              className="h-3.5 w-3.5"
+                              aria-hidden="true"
+                            />
+                            <span>Aceitar empréstimo</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleRespond(item, "DECLINE")}
+                            className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-60"
+                          >
+                            Não posso
+                          </button>
+                        </div>
+                      ) : item.responseStatus === "ACCEPTED" ? (
+                        <div className="space-y-2">
+                          <div className="flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800">
+                            <CheckCircle2
+                              className="h-4 w-4 shrink-0"
+                              aria-hidden="true"
+                            />
+                            <span>Você aceitou emprestar sua vaga</span>
+                          </div>
+                          {item.target ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const target = item.target;
+                                if (!target) return;
+                                setContactTarget({
+                                  targetType: "GARAGE",
+                                  targetId: target.id,
+                                  title: target.title,
+                                  authorFirstName: target.authorFirstName,
+                                  block: target.authorBlock,
+                                  unit: target.authorUnit,
+                                  whatsappMasked: target.authorWhatsappMasked,
+                                });
+                              }}
+                              className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+                            >
+                              <MessageCircle
+                                className="h-3.5 w-3.5"
+                                aria-hidden="true"
+                              />
+                              <span>Chamar no WhatsApp</span>
+                            </button>
+                          ) : null}
+                        </div>
+                      ) : item.responseStatus === "DECLINED" ? (
+                        <p className="text-[11px] font-medium text-slate-500">
+                          Você optou por não responder a este pedido.
+                        </p>
+                      ) : (
+                        <p className="rounded-xl bg-slate-100 px-3 py-2 text-center text-[11px] font-medium text-slate-600">
+                          Outro morador já ofereceu uma vaga para este pedido.
+                        </p>
+                      )
+                    ) : (
+                      <div className="flex items-center justify-between gap-2">
+                        <Link
+                          href="/profile"
+                          onClick={() => dialogRef.current?.close()}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 underline underline-offset-2"
+                        >
+                          <span>Ver no Perfil</span>
+                        </Link>
+                        {!item.readAt ? (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleRespond(item, "READ")}
+                            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100"
+                          >
+                            <Check className="h-3 w-3" aria-hidden="true" />
+                            <span>Lida</span>
+                          </button>
+                        ) : null}
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      </dialog>
+
+      <WhatsAppContactSheet
+        target={contactTarget}
+        onClose={() => setContactTarget(null)}
+      />
+    </>
+  );
+}

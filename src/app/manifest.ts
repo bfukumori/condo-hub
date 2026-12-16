@@ -45,9 +45,9 @@ export default function manifest(): MetadataRoute.Manifest {
     ],
     shortcuts: [
       {
-        name: "Mural de Garagem",
+        name: "Empréstimo de Vagas",
         short_name: "Garagem",
-        description: "Ver vagas disponíveis no condomínio",
+        description: "Pedir ou emprestar vaga no condomínio",
         url: "/garage",
         icons: [
           {

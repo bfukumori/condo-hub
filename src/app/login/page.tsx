@@ -6,6 +6,7 @@ import { AuthForm } from "@/components/auth/auth-form";
 import { MobileFrame } from "@/components/layout/mobile-frame";
 import { PwaInstallBanner } from "@/components/pwa/pwa-install-banner";
 import { sanitizeNextPath } from "@/modules/auth/google-oauth";
+import { createMembershipsService } from "@/modules/memberships/service";
 import { getSessionFromCookies } from "@/shared/security/session";
 
 export const metadata: Metadata = {
@@ -31,6 +32,9 @@ async function LoginContent({
     redirect(nextPath ?? "/");
   }
 
+  const activeCondominiums =
+    await createMembershipsService().listActiveCondominiums();
+
   const initialError = params.error
     ? (OAUTH_ERROR_MESSAGES[params.error] ?? "Erro ao autenticar.")
     : null;
@@ -49,7 +53,11 @@ async function LoginContent({
         </p>
       </div>
 
-      <AuthForm nextPath={nextPath} initialError={initialError} />
+      <AuthForm
+        nextPath={nextPath}
+        initialError={initialError}
+        condominiums={activeCondominiums}
+      />
 
       <PwaInstallBanner variant="card" className="mt-6" />
     </div>

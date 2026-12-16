@@ -1,3 +1,4 @@
+import { createNotificationsService } from "@/modules/notifications/service";
 import { createReservationsService } from "@/modules/reservations/service";
 import { handleRouteError, jsonOk } from "@/shared/http/response";
 import { assertNotBot } from "@/shared/security/bot-protection";
@@ -27,6 +28,12 @@ export async function POST(request: Request) {
       actor,
       input: body,
     });
+
+    if (reservation.targetType === "GARAGE") {
+      await createNotificationsService()
+        .notifyGarageRequestAccepted({ actor, reservation })
+        .catch(() => undefined);
+    }
 
     return jsonOk({ reservation }, 201);
   } catch (error) {

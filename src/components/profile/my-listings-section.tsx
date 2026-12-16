@@ -48,7 +48,7 @@ type EditingState =
       id: string;
       title: string;
       availabilityText: string;
-      priceBrl: string;
+      notes: string;
     }
   | {
       kind: "service";
@@ -56,6 +56,7 @@ type EditingState =
       title: string;
       description: string;
       availability: string;
+      priceBrl: string;
     }
   | null;
 
@@ -298,22 +299,14 @@ export function MyListingsSection({
           prev.map((c) => (c.id === updated.id ? updated : c)),
         );
       } else if (editing.kind === "garage") {
-        const target = myGarageListings.find((g) => g.id === editing.id);
-        const needsPrice =
-          target?.type === "MONTHLY" || target?.type === "DAILY";
-        const priceCents = needsPrice
-          ? Math.round(
-              Number.parseFloat(editing.priceBrl.replace(",", ".")) * 100,
-            )
-          : undefined;
-
         const response = await fetch(`/api/garage-listings/${editing.id}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             title: editing.title,
             availabilityText: editing.availabilityText,
-            ...(needsPrice ? { priceCents } : {}),
+            notes:
+              editing.notes.trim().length > 0 ? editing.notes.trim() : null,
           }),
         });
         const body = (await response.json().catch(() => ({}))) as {
@@ -329,6 +322,19 @@ export function MyListingsSection({
           prev.map((g) => (g.id === updated.id ? updated : g)),
         );
       } else {
+        const trimmedPrice = editing.priceBrl.trim();
+        let priceCents: number | null = null;
+        if (trimmedPrice.length > 0) {
+          const parsed = Number.parseFloat(trimmedPrice.replace(",", "."));
+          if (!Number.isFinite(parsed) || parsed <= 0) {
+            setErrorMessage(
+              "Informe um preço válido maior que zero ou deixe vazio.",
+            );
+            return;
+          }
+          priceCents = Math.round(parsed * 100);
+        }
+
         const response = await fetch(`/api/services/${editing.id}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
@@ -339,6 +345,7 @@ export function MyListingsSection({
               editing.availability.trim().length > 0
                 ? editing.availability.trim()
                 : null,
+            priceCents,
           }),
         });
         const body = (await response.json().catch(() => ({}))) as {
@@ -462,7 +469,7 @@ export function MyListingsSection({
                     <div>
                       <span className="text-[10px] font-semibold uppercase tracking-wide text-teal-700">
                         {res.targetType === "GARAGE"
-                          ? "Garagem"
+                          ? "Empréstimo de vaga"
                           : "Classificados"}
                       </span>
                       <p className="text-sm font-bold text-slate-900">
@@ -566,12 +573,12 @@ export function MyListingsSection({
 
       <section className="space-y-2.5">
         <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-          Minhas Vagas de Garagem ({myGarageListings.length})
+          Meus Pedidos de Vaga ({myGarageListings.length})
         </h2>
 
         {myGarageListings.length === 0 ? (
           <p className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-4 text-center text-xs text-slate-500">
-            Você ainda não publicou vagas ou pedidos na Garagem.
+            Você ainda não pediu nenhuma vaga emprestada.
           </p>
         ) : (
           <ul className="space-y-2.5">
@@ -606,12 +613,7 @@ export function MyListingsSection({
                                   id: listing.id,
                                   title: listing.title,
                                   availabilityText: listing.availabilityText,
-                                  priceBrl:
-                                    listing.priceCents && listing.priceCents > 0
-                                      ? (listing.priceCents / 100)
-                                          .toFixed(2)
-                                          .replace(".", ",")
-                                      : "",
+                                  notes: listing.notes ?? "",
                                 },
                           )
                         }
@@ -651,19 +653,16 @@ export function MyListingsSection({
                         }
                         className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
                       />
-                      {listing.type === "MONTHLY" ||
-                      listing.type === "DAILY" ? (
-                        <input
-                          type="text"
-                          required
-                          value={editing.priceBrl}
-                          onChange={(e) =>
-                            setEditing({ ...editing, priceBrl: e.target.value })
-                          }
-                          placeholder="Valor (R$)"
-                          className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
-                        />
-                      ) : null}
+                      <textarea
+                        rows={2}
+                        maxLength={1000}
+                        value={editing.notes}
+                        onChange={(e) =>
+                          setEditing({ ...editing, notes: e.target.value })
+                        }
+                        placeholder="Observações (opcional)"
+                        className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                      />
                       <div className="flex gap-2">
                         <button
                           type="submit"
@@ -891,7 +890,11 @@ export function MyListingsSection({
                         {post.title}
                       </p>
                       <p className="text-xs text-slate-500">
-                        {post.direction === "OFFER" ? "Oferta" : "Solicitação"}
+                        {post.direction === "OFFER" ? "Oferta" : "Solicitação"}{" "}
+                        •{" "}
+                        {post.priceCents && post.priceCents > 0
+                          ? formatPriceBrl(post.priceCents)
+                          : "A combinar"}
                       </p>
                     </div>
                     <div className="flex items-center gap-1.5">
@@ -907,6 +910,12 @@ export function MyListingsSection({
                                   title: post.title,
                                   description: post.description,
                                   availability: post.availability ?? "",
+                                  priceBrl:
+                                    post.priceCents && post.priceCents > 0
+                                      ? (post.priceCents / 100)
+                                          .toFixed(2)
+                                          .replace(".", ",")
+                                      : "",
                                 },
                           )
                         }
@@ -962,6 +971,19 @@ export function MyListingsSection({
                           })
                         }
                         placeholder="Horários (opcional)"
+                        className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                      />
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={editing.priceBrl}
+                        onChange={(e) =>
+                          setEditing({
+                            ...editing,
+                            priceBrl: e.target.value,
+                          })
+                        }
+                        placeholder="Preço R$ (vazio = A combinar)"
                         className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
                       />
                       <div className="flex gap-2">
@@ -1020,7 +1042,7 @@ export function MyListingsSection({
                     <div>
                       <span className="text-[10px] font-semibold uppercase tracking-wide text-teal-700">
                         {res.targetType === "GARAGE"
-                          ? "Garagem"
+                          ? "Empréstimo de vaga"
                           : "Classificados"}
                       </span>
                       <p className="text-sm font-bold text-slate-900">

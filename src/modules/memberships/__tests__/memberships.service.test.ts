@@ -119,8 +119,15 @@ function createInMemoryHarness() {
   }
 
   const repository: MembershipsRepository = {
+    async listActiveCondominiums() {
+      return condominiums;
+    },
     async findActiveCondominiumBySlug(slug) {
       return condominiums.find((c) => c.slug === slug) ?? null;
+    },
+    async findUserHasWhatsapp(userId) {
+      const user = users.find((u) => u.id === userId);
+      return Boolean(user && user.whatsappMasked.trim().length > 0);
     },
     async findMembershipByUserAndCondominium(userId, condominiumId) {
       const found = memberships.find(
@@ -136,8 +143,10 @@ function createInMemoryHarness() {
       if (!user) {
         throw new Error("User not found");
       }
-      user.whatsappEncrypted = input.whatsappEncrypted;
-      user.whatsappMasked = input.whatsappMasked;
+      if (input.whatsappEncrypted && input.whatsappMasked) {
+        user.whatsappEncrypted = input.whatsappEncrypted;
+        user.whatsappMasked = input.whatsappMasked;
+      }
 
       const existing = memberships.find(
         (m) =>
@@ -430,5 +439,40 @@ describe("memberships multi-tenant onboarding and admin approval", () => {
     });
     expect(resubmitted.status).toBe("PENDING");
     expect(resubmitted.unit).toBe("102");
+  });
+
+  it("allows requesting membership without re-entering WhatsApp when user already has one saved, and rejects when missing", async () => {
+    const harness = createInMemoryHarness();
+    const residentWithWhatsapp = "bbbb2222-2222-4222-8222-222222222222";
+    const residentWithoutWhatsapp = "cccc3333-3333-4333-8333-333333333333";
+
+    await expect(
+      harness.service.requestMembership({
+        userId: residentWithoutWhatsapp,
+        input: {
+          condominiumSlug: "residencial-aurora",
+          block: "Torre C",
+          unit: "301",
+        },
+      }),
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR", statusCode: 400 });
+
+    const userWithSavedWa = harness.users.find(
+      (u) => u.id === residentWithWhatsapp,
+    );
+    if (userWithSavedWa) {
+      userWithSavedWa.whatsappMasked = "(11) 9****-**55";
+    }
+
+    const membership = await harness.service.requestMembership({
+      userId: residentWithWhatsapp,
+      input: {
+        condominiumSlug: "residencial-aurora",
+        block: "Torre A",
+        unit: "205",
+      },
+    });
+    expect(membership.status).toBe("PENDING");
+    expect(membership.user.whatsappMasked).toBe("(11) 9****-**55");
   });
 });
