@@ -2,6 +2,7 @@ import { z } from "zod";
 import type {
   GarageListingType,
   ListingStatus,
+  ReservationStatus,
 } from "@/generated/prisma/client";
 
 export const normalizedCoordSchema = z
@@ -157,6 +158,16 @@ export interface GarageAuthorDto {
   whatsappMasked: string;
 }
 
+export interface GarageActiveOfferDto {
+  reservationId: string;
+  status: ReservationStatus;
+  lenderId: string;
+  lenderFirstName: string;
+  lenderBlock: string;
+  lenderUnit: string;
+  lenderWhatsappMasked: string;
+}
+
 export interface GarageListingDto {
   id: string;
   condominiumId: string;
@@ -173,4 +184,5 @@ export interface GarageListingDto {
   status: ListingStatus;
   createdAt: string;
   author: GarageAuthorDto;
+  activeOffer?: GarageActiveOfferDto | null;
 }

@@ -4,7 +4,12 @@ import type {
   PrismaClient,
 } from "@/generated/prisma/client";
 import { getPrismaClient } from "@/shared/db/prisma";
-import type { GarageAuthorDto, GarageListingDto, GarageMapDto } from "./schema";
+import type {
+  GarageActiveOfferDto,
+  GarageAuthorDto,
+  GarageListingDto,
+  GarageMapDto,
+} from "./schema";
 
 export interface GarageRepository {
   createMap(input: {
@@ -101,6 +106,7 @@ function fallbackAuthor(authorId: string): GarageAuthorDto {
 function mapListingDto(
   row: RawGarageListingRow,
   authors: Map<string, GarageAuthorDto>,
+  activeOffers: Map<string, GarageActiveOfferDto> = new Map(),
 ): GarageListingDto {
   return {
     id: row.id,
@@ -118,7 +124,65 @@ function mapListingDto(
     status: row.status,
     createdAt: row.createdAt.toISOString(),
     author: authors.get(row.authorId) ?? fallbackAuthor(row.authorId),
+    activeOffer: activeOffers.get(row.id) ?? null,
   };
+}
+
+async function loadActiveOffersMap(
+  prisma: PrismaClient,
+  condominiumId: string,
+  listingIds: string[],
+): Promise<Map<string, GarageActiveOfferDto>> {
+  const uniqueIds = Array.from(new Set(listingIds));
+  const map = new Map<string, GarageActiveOfferDto>();
+  if (uniqueIds.length === 0) {
+    return map;
+  }
+
+  const reservations = await prisma.reservation.findMany({
+    where: {
+      condominiumId,
+      targetType: "GARAGE",
+      targetId: { in: uniqueIds },
+      status: { not: "CANCELLED" },
+    },
+    orderBy: { createdAt: "desc" },
+    select: {
+      id: true,
+      targetId: true,
+      requesterId: true,
+      status: true,
+    },
+  });
+
+  if (reservations.length === 0) {
+    return map;
+  }
+
+  const lenders = await loadAuthorsMap(
+    prisma,
+    condominiumId,
+    reservations.map((r) => r.requesterId),
+  );
+
+  for (const res of reservations) {
+    if (map.has(res.targetId)) {
+      continue;
+    }
+    const lender =
+      lenders.get(res.requesterId) ?? fallbackAuthor(res.requesterId);
+    map.set(res.targetId, {
+      reservationId: res.id,
+      status: res.status,
+      lenderId: res.requesterId,
+      lenderFirstName: lender.firstName,
+      lenderBlock: lender.block,
+      lenderUnit: lender.unit,
+      lenderWhatsappMasked: lender.whatsappMasked,
+    });
+  }
+
+  return map;
 }
 
 async function loadAuthorsMap(
@@ -276,12 +340,19 @@ export function createGarageRepository(db?: PrismaClient): GarageRepository {
         include: listingInclude,
       });
 
-      const authors = await loadAuthorsMap(
-        prisma,
-        condominiumId,
-        rows.map((r) => r.authorId),
-      );
-      return rows.map((row) => mapListingDto(row, authors));
+      const [authors, activeOffers] = await Promise.all([
+        loadAuthorsMap(
+          prisma,
+          condominiumId,
+          rows.map((r) => r.authorId),
+        ),
+        loadActiveOffersMap(
+          prisma,
+          condominiumId,
+          rows.map((r) => r.id),
+        ),
+      ]);
+      return rows.map((row) => mapListingDto(row, authors, activeOffers));
     },
 
     async listByAuthorInCondominium({ condominiumId, authorId }) {
@@ -294,8 +365,15 @@ export function createGarageRepository(db?: PrismaClient): GarageRepository {
         include: listingInclude,
       });
 
-      const authors = await loadAuthorsMap(prisma, condominiumId, [authorId]);
-      return rows.map((row) => mapListingDto(row, authors));
+      const [authors, activeOffers] = await Promise.all([
+        loadAuthorsMap(prisma, condominiumId, [authorId]),
+        loadActiveOffersMap(
+          prisma,
+          condominiumId,
+          rows.map((r) => r.id),
+        ),
+      ]);
+      return rows.map((row) => mapListingDto(row, authors, activeOffers));
     },
 
     async findListingByIdInCondominium({ id, condominiumId }) {
@@ -307,10 +385,11 @@ export function createGarageRepository(db?: PrismaClient): GarageRepository {
         return null;
       }
 
-      const authors = await loadAuthorsMap(prisma, condominiumId, [
-        row.authorId,
+      const [authors, activeOffers] = await Promise.all([
+        loadAuthorsMap(prisma, condominiumId, [row.authorId]),
+        loadActiveOffersMap(prisma, condominiumId, [row.id]),
       ]);
-      return mapListingDto(row, authors);
+      return mapListingDto(row, authors, activeOffers);
     },
 
     async updateListingStatusByAuthorInCondominium({
@@ -340,10 +419,11 @@ export function createGarageRepository(db?: PrismaClient): GarageRepository {
         return null;
       }
 
-      const authors = await loadAuthorsMap(prisma, condominiumId, [
-        refreshed.authorId,
+      const [authors, activeOffers] = await Promise.all([
+        loadAuthorsMap(prisma, condominiumId, [refreshed.authorId]),
+        loadActiveOffersMap(prisma, condominiumId, [refreshed.id]),
       ]);
-      return mapListingDto(refreshed, authors);
+      return mapListingDto(refreshed, authors, activeOffers);
     },
 
     async updateListingByAuthorInCondominium({
@@ -373,10 +453,11 @@ export function createGarageRepository(db?: PrismaClient): GarageRepository {
         return null;
       }
 
-      const authors = await loadAuthorsMap(prisma, condominiumId, [
-        refreshed.authorId,
+      const [authors, activeOffers] = await Promise.all([
+        loadAuthorsMap(prisma, condominiumId, [refreshed.authorId]),
+        loadActiveOffersMap(prisma, condominiumId, [refreshed.id]),
       ]);
-      return mapListingDto(refreshed, authors);
+      return mapListingDto(refreshed, authors, activeOffers);
     },
   };
 }

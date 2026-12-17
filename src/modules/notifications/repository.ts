@@ -128,7 +128,8 @@ async function loadTargetsMap(
         .filter(
           (r) =>
             (r.type === "GARAGE_LOAN_REQUEST" ||
-              r.type === "GARAGE_LOAN_ACCEPTED") &&
+              r.type === "GARAGE_LOAN_ACCEPTED" ||
+              r.type === "GARAGE_LOAN_CANCELLED") &&
             r.targetId,
         )
         .map((r) => r.targetId as string),
@@ -220,7 +221,9 @@ function mapNotificationDto(
   serviceTargets: Map<string, NotificationServiceTargetPreviewDto>,
 ): NotificationItemDto {
   const isGarage =
-    row.type === "GARAGE_LOAN_REQUEST" || row.type === "GARAGE_LOAN_ACCEPTED";
+    row.type === "GARAGE_LOAN_REQUEST" ||
+    row.type === "GARAGE_LOAN_ACCEPTED" ||
+    row.type === "GARAGE_LOAN_CANCELLED";
   const isService =
     row.type === "SERVICE_REQUEST" || row.type === "SERVICE_OFFER_CONTACT";
 

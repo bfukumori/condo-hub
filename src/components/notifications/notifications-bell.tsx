@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  AlertTriangle,
   Bell,
   BellRing,
   Check,
@@ -18,6 +19,10 @@ import {
 } from "@/components/contacts/whatsapp-contact-sheet";
 import { OfferGarageSpotDialog } from "@/components/garage/offer-garage-spot-dialog";
 import { SwitchInput } from "@/components/ui/switch-input";
+import {
+  emitGarageUpdated,
+  NOTIFICATIONS_UPDATED_EVENT,
+} from "@/lib/client/live-events";
 import {
   getCurrentPushSubscription,
   isWebPushSupported,
@@ -75,11 +80,48 @@ export function NotificationsBell() {
       });
     }
 
-    const handleFocus = () => {
-      void loadNotifications();
+    const triggerRefreshIfVisible = () => {
+      if (document.visibilityState === "visible") {
+        void loadNotifications();
+      }
     };
-    window.addEventListener("focus", handleFocus);
-    return () => window.removeEventListener("focus", handleFocus);
+
+    const intervalId = window.setInterval(triggerRefreshIfVisible, 10000);
+
+    const handleServiceWorkerMessage = (event: MessageEvent) => {
+      if (
+        typeof event.data === "object" &&
+        event.data !== null &&
+        "type" in event.data &&
+        event.data.type === "CONDOHUB_PUSH_RECEIVED"
+      ) {
+        void loadNotifications();
+      }
+    };
+
+    document.addEventListener("visibilitychange", triggerRefreshIfVisible);
+    window.addEventListener("focus", triggerRefreshIfVisible);
+    window.addEventListener("online", triggerRefreshIfVisible);
+    window.addEventListener(NOTIFICATIONS_UPDATED_EVENT, loadNotifications);
+    navigator.serviceWorker?.addEventListener(
+      "message",
+      handleServiceWorkerMessage,
+    );
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", triggerRefreshIfVisible);
+      window.removeEventListener("focus", triggerRefreshIfVisible);
+      window.removeEventListener("online", triggerRefreshIfVisible);
+      window.removeEventListener(
+        NOTIFICATIONS_UPDATED_EVENT,
+        loadNotifications,
+      );
+      navigator.serviceWorker?.removeEventListener(
+        "message",
+        handleServiceWorkerMessage,
+      );
+    };
   }, [loadNotifications]);
 
   useEffect(() => {
@@ -269,6 +311,7 @@ export function NotificationsBell() {
       }
       if (action === "ACCEPT") {
         setAcceptingNotif(null);
+        emitGarageUpdated();
       }
     } catch {
       if (action === "ACCEPT") {
@@ -440,18 +483,28 @@ export function NotificationsBell() {
                   item.responseStatus === "PENDING" &&
                   isAvailable;
 
+                const isCancelledNotice = item.type === "GARAGE_LOAN_CANCELLED";
+
                 return (
                   <li
                     key={item.id}
                     className={`space-y-2.5 rounded-2xl border p-3.5 ${
-                      item.readAt
-                        ? "border-slate-200 bg-white"
-                        : "border-teal-200 bg-teal-50/40"
+                      isCancelledNotice
+                        ? "border-amber-300 bg-amber-50/70"
+                        : item.readAt
+                          ? "border-slate-200 bg-white"
+                          : "border-teal-200 bg-teal-50/40"
                     }`}
                   >
                     <div className="space-y-1">
-                      <p className="text-xs font-bold text-slate-900">
-                        {item.title}
+                      <p className="flex items-start gap-1.5 text-xs font-bold text-slate-900">
+                        {isCancelledNotice ? (
+                          <AlertTriangle
+                            className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700"
+                            aria-hidden="true"
+                          />
+                        ) : null}
+                        <span>{item.title}</span>
                       </p>
                       <p className="text-xs leading-relaxed text-slate-600">
                         {item.body}
@@ -595,6 +648,27 @@ export function NotificationsBell() {
                             disabled={isBusy}
                             onClick={() => handleRespond(item, "READ")}
                             className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100"
+                          >
+                            <Check className="h-3 w-3" aria-hidden="true" />
+                            <span>Lida</span>
+                          </button>
+                        ) : null}
+                      </div>
+                    ) : isCancelledNotice ? (
+                      <div className="flex items-center justify-between gap-2">
+                        <Link
+                          href="/garage"
+                          onClick={() => dialogRef.current?.close()}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-amber-900 underline underline-offset-2"
+                        >
+                          <span>Ver na Garagem</span>
+                        </Link>
+                        {!item.readAt ? (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleRespond(item, "READ")}
+                            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-white/80"
                           >
                             <Check className="h-3 w-3" aria-hidden="true" />
                             <span>Lida</span>

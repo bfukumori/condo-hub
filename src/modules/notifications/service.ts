@@ -231,6 +231,61 @@ export function createNotificationsService(deps?: NotificationsServiceDeps) {
       return { pushSent };
     },
 
+    async notifyGarageOfferCancelled(params: {
+      actor: ApprovedMembershipContext;
+      reservation: ReservationDetailDto;
+    }): Promise<{ pushSent: number }> {
+      const repo = getRepo();
+      const pushSender = getPushSender();
+
+      const lenderCancelled =
+        params.actor.user.id === params.reservation.requesterId;
+      const recipientId = lenderCancelled
+        ? params.reservation.ownerId
+        : params.reservation.requesterId;
+
+      const title = lenderCancelled
+        ? `${params.reservation.requester.firstName} (${params.reservation.requester.block} • ${params.reservation.requester.unit}) cancelou o empréstimo da vaga`
+        : `${params.reservation.owner.firstName} (${params.reservation.owner.block} • ${params.reservation.owner.unit}) cancelou o empréstimo`;
+
+      const body = lenderCancelled
+        ? `Atenção: a vaga para "${params.reservation.targetTitle}" não está mais reservada. Seu pedido voltou a ficar em aberto para outros vizinhos.`
+        : `O empréstimo para "${params.reservation.targetTitle}" foi cancelado. Sua vaga está liberada.`;
+
+      await repo.createNotification({
+        condominiumId: params.actor.condominiumId,
+        userId: recipientId,
+        type: "GARAGE_LOAN_CANCELLED",
+        title,
+        body,
+        targetId: params.reservation.targetId,
+      });
+
+      let pushSent = 0;
+      if (pushSender.isConfigured()) {
+        const subscriptions = await repo.listPushSubscriptionsByUserIds([
+          recipientId,
+        ]);
+        const result = await pushSender.sendToSubscriptions({
+          subscriptions,
+          payload: {
+            title,
+            body,
+            url: "/garage",
+            tag: `garage-cancelled-${params.reservation.id}`,
+          },
+        });
+        pushSent = result.sent;
+        if (result.expiredEndpoints.length > 0) {
+          await repo.deletePushSubscriptionsByEndpoints(
+            result.expiredEndpoints,
+          );
+        }
+      }
+
+      return { pushSent };
+    },
+
     async notifyServiceRequestCreated(params: {
       actor: ApprovedMembershipContext;
       post: ServicePostDto;

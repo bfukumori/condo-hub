@@ -1,4 +1,4 @@
-const CACHE_NAME = "condohub-static-v2";
+const CACHE_NAME = "condohub-static-v3";
 const OFFLINE_URL = "/offline";
 const PRECACHE_URLS = [
   OFFLINE_URL,
@@ -135,7 +135,20 @@ self.addEventListener("push", (event) => {
     },
   };
 
-  event.waitUntil(self.registration.showNotification(title, options));
+  event.waitUntil(
+    Promise.all([
+      self.registration.showNotification(title, options),
+      clients
+        .matchAll({ type: "window", includeUncontrolled: true })
+        .then((windowClients) => {
+          for (const client of windowClients) {
+            if (new URL(client.url).origin === self.location.origin) {
+              client.postMessage({ type: "CONDOHUB_PUSH_RECEIVED" });
+            }
+          }
+        }),
+    ]),
+  );
 });
 
 self.addEventListener("notificationclick", (event) => {

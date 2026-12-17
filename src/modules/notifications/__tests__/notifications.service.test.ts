@@ -611,4 +611,69 @@ describe("notifications service", () => {
       notifyServiceRequests: false,
     });
   });
+
+  it("notifies the requester when the lender cancels and notifies the lender when the requester cancels", async () => {
+    const { notifications, repository } = createFakeNotificationsRepo([]);
+    const service = createNotificationsService({
+      repo: repository,
+      pushSender: {
+        isConfigured: () => false,
+        getPublicKey: () => null,
+        sendToSubscriptions: async () => ({
+          configured: false,
+          sent: 0,
+          expiredEndpoints: [],
+        }),
+      },
+    });
+
+    const cancelledReservation: ReservationDetailDto = {
+      id: "res-cancel-1",
+      condominiumId: "condo-1",
+      targetType: "GARAGE",
+      targetId: sampleListing.id,
+      targetTitle: sampleListing.title,
+      targetStatus: "AVAILABLE",
+      requesterId: "lender-1",
+      ownerId: "requester-1",
+      status: "CANCELLED",
+      createdAt: new Date().toISOString(),
+      requester: {
+        id: "lender-1",
+        firstName: "Carlos",
+        block: "Torre B",
+        unit: "204",
+        whatsappMasked: "(11) 9****-**44",
+      },
+      owner: {
+        id: "requester-1",
+        firstName: "Ana",
+        block: "Torre A",
+        unit: "101",
+        whatsappMasked: "(11) 9****-**11",
+      },
+    };
+
+    await service.notifyGarageOfferCancelled({
+      actor: makeActor("lender-1", "condo-1"),
+      reservation: cancelledReservation,
+    });
+
+    const requesterWarning = notifications.find(
+      (n) => n.userId === "requester-1" && n.type === "GARAGE_LOAN_CANCELLED",
+    );
+    expect(requesterWarning).toBeDefined();
+    expect(requesterWarning?.body).toContain("não está mais reservada");
+
+    await service.notifyGarageOfferCancelled({
+      actor: makeActor("requester-1", "condo-1"),
+      reservation: cancelledReservation,
+    });
+
+    const lenderNotice = notifications.find(
+      (n) => n.userId === "lender-1" && n.type === "GARAGE_LOAN_CANCELLED",
+    );
+    expect(lenderNotice).toBeDefined();
+    expect(lenderNotice?.body).toContain("Sua vaga está liberada");
+  });
 });
