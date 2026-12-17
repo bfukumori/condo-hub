@@ -3,6 +3,7 @@ import type {
   GarageParticipantDto,
 } from "@/modules/garage/schema";
 import { createGarageService } from "@/modules/garage/service";
+import type { ReservationDetailDto } from "@/modules/reservations/schema";
 import { SERVICE_CATEGORY_LABELS } from "@/modules/services/categories";
 import type { ServicePostDto } from "@/modules/services/schema";
 import { AppError } from "@/shared/http/errors";
@@ -437,6 +438,147 @@ export function createNotificationsService(deps?: NotificationsServiceDeps) {
       }
 
       return { notified: true, pushSent };
+    },
+
+    async notifyClassifiedReservationCreated(params: {
+      actor: ApprovedMembershipContext;
+      reservation: ReservationDetailDto;
+    }): Promise<{ pushSent: number }> {
+      const repo = getRepo();
+      const pushSender = getPushSender();
+      const { reservation } = params;
+
+      const title = `${reservation.requester.firstName} (${reservation.requester.block} • ${reservation.requester.unit}) reservou seu anúncio`;
+      const body = `Item "${reservation.targetTitle}" reservado. Combine a entrega pelo WhatsApp e marque como entregue ao finalizar.`;
+
+      await repo.createNotification({
+        condominiumId: params.actor.condominiumId,
+        userId: reservation.ownerId,
+        type: "CLASSIFIED_RESERVATION_CREATED",
+        title,
+        body,
+        targetId: reservation.id,
+      });
+
+      let pushSent = 0;
+      if (pushSender.isConfigured()) {
+        const subscriptions = await repo.listPushSubscriptionsByUserIds([
+          reservation.ownerId,
+        ]);
+        const result = await pushSender.sendToSubscriptions({
+          subscriptions,
+          payload: {
+            title,
+            body,
+            url: "/classifieds",
+            tag: `classified-reservation-${reservation.id}`,
+          },
+        });
+        pushSent = result.sent;
+        if (result.expiredEndpoints.length > 0) {
+          await repo.deletePushSubscriptionsByEndpoints(
+            result.expiredEndpoints,
+          );
+        }
+      }
+
+      return { pushSent };
+    },
+
+    async notifyClassifiedReservationReviewed(params: {
+      actor: ApprovedMembershipContext;
+      reservation: ReservationDetailDto;
+      action: "CONFIRM" | "CANCEL";
+      completeListing: boolean;
+    }): Promise<{ pushSent: number }> {
+      const repo = getRepo();
+      const pushSender = getPushSender();
+      const now = nowFn();
+      const { reservation, action, completeListing } = params;
+
+      let recipientId: string;
+      let type:
+        | "CLASSIFIED_RESERVATION_CONFIRMED"
+        | "CLASSIFIED_RESERVATION_CANCELLED";
+      let title: string;
+      let body: string;
+      let tag: string;
+
+      if (action === "CONFIRM") {
+        await repo.updateReservationNotificationForUser({
+          condominiumId: params.actor.condominiumId,
+          userId: reservation.ownerId,
+          targetId: reservation.id,
+          responseStatus: "ACCEPTED",
+          readAt: now,
+        });
+
+        recipientId = reservation.requesterId;
+        type = "CLASSIFIED_RESERVATION_CONFIRMED";
+        if (completeListing) {
+          title = `${reservation.owner.firstName} concluiu o anúncio "${reservation.targetTitle}"`;
+          body = `O item "${reservation.targetTitle}" foi concluído. Obrigado por usar o CondoHub!`;
+        } else {
+          title = `${reservation.owner.firstName} (${reservation.owner.block} • ${reservation.owner.unit}) confirmou sua reserva!`;
+          body = `Sua reserva de "${reservation.targetTitle}" foi confirmada. Combine a retirada pelo WhatsApp.`;
+        }
+        tag = `classified-confirmed-${reservation.id}`;
+      } else {
+        const ownerCancelled = params.actor.user.id === reservation.ownerId;
+        recipientId = ownerCancelled
+          ? reservation.requesterId
+          : reservation.ownerId;
+
+        await repo.updateReservationNotificationForUser({
+          condominiumId: params.actor.condominiumId,
+          userId: reservation.ownerId,
+          targetId: reservation.id,
+          responseStatus: "DECLINED",
+          readAt: now,
+        });
+
+        type = "CLASSIFIED_RESERVATION_CANCELLED";
+        title = ownerCancelled
+          ? `${reservation.owner.firstName} (${reservation.owner.block} • ${reservation.owner.unit}) cancelou sua reserva`
+          : `${reservation.requester.firstName} (${reservation.requester.block} • ${reservation.requester.unit}) cancelou a reserva`;
+        body = ownerCancelled
+          ? `Atenção: sua reserva em "${reservation.targetTitle}" foi cancelada pelo anunciante.`
+          : `O anúncio "${reservation.targetTitle}" voltou a ficar disponível nos Classificados.`;
+        tag = `classified-cancelled-${reservation.id}`;
+      }
+
+      await repo.createNotification({
+        condominiumId: params.actor.condominiumId,
+        userId: recipientId,
+        type,
+        title,
+        body,
+        targetId: reservation.id,
+      });
+
+      let pushSent = 0;
+      if (pushSender.isConfigured()) {
+        const subscriptions = await repo.listPushSubscriptionsByUserIds([
+          recipientId,
+        ]);
+        const result = await pushSender.sendToSubscriptions({
+          subscriptions,
+          payload: {
+            title,
+            body,
+            url: "/classifieds",
+            tag,
+          },
+        });
+        pushSent = result.sent;
+        if (result.expiredEndpoints.length > 0) {
+          await repo.deletePushSubscriptionsByEndpoints(
+            result.expiredEndpoints,
+          );
+        }
+      }
+
+      return { pushSent };
     },
 
     async respondToNotification(params: {

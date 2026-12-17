@@ -1,8 +1,10 @@
 import { z } from "zod";
 import type {
   GarageLoanStatus,
+  ListingStatus,
   NotificationResponseStatus,
   NotificationType,
+  ReservationStatus,
   ServiceCategory,
   ServiceDirection,
   ServicePostStatus,
@@ -117,6 +119,24 @@ export interface NotificationServiceTargetPreviewDto {
   authorWhatsappMasked: string;
 }
 
+export interface NotificationReservationTargetPreviewDto {
+  id: string;
+  status: ReservationStatus;
+  targetId: string;
+  targetTitle: string;
+  targetStatus: ListingStatus;
+  ownerId: string;
+  ownerFirstName: string;
+  ownerBlock: string;
+  ownerUnit: string;
+  ownerWhatsappMasked: string;
+  requesterId: string;
+  requesterFirstName: string;
+  requesterBlock: string;
+  requesterUnit: string;
+  requesterWhatsappMasked: string;
+}
+
 export interface NotificationItemDto {
   id: string;
   condominiumId: string;
@@ -130,6 +150,7 @@ export interface NotificationItemDto {
   createdAt: string;
   target: NotificationTargetPreviewDto | null;
   serviceTarget: NotificationServiceTargetPreviewDto | null;
+  reservationTarget: NotificationReservationTargetPreviewDto | null;
 }
 
 export interface NotificationsListDto {

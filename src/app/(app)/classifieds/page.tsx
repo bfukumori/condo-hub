@@ -31,6 +31,7 @@ async function ClassifiedsContent() {
     <ClassifiedsBoard
       currentUserId={actor.user.id}
       initialItems={initialItems}
+      initialIncomingReservations={reservations.incoming}
       initialOutgoingReservations={reservations.outgoing}
     />
   );

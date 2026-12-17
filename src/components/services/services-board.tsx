@@ -1,7 +1,9 @@
 "use client";
 
 import {
+  CalendarClock,
   GraduationCap,
+  HandHelping,
   HeartPulse,
   Laptop,
   LayoutGrid,
@@ -9,14 +11,16 @@ import {
   MessageCircle,
   MoreHorizontal,
   PawPrint,
+  Pencil,
   Plus,
   Search,
   Sparkles,
   SprayCan,
   UtensilsCrossed,
   Wrench,
+  X,
 } from "lucide-react";
-import { useState } from "react";
+import { type SubmitEvent, useCallback, useEffect, useState } from "react";
 import {
   WhatsAppContactSheet,
   type WhatsAppContactTarget,
@@ -27,14 +31,20 @@ import type {
   ServiceDirection,
 } from "@/generated/prisma/client";
 import {
+  emitNotificationsUpdated,
+  SERVICES_UPDATED_EVENT,
+} from "@/lib/client/live-events";
+import {
   SERVICE_CATEGORY_LABELS,
   SERVICE_CATEGORY_OPTIONS,
 } from "@/modules/services/categories";
 import type { ServicePostDto } from "@/modules/services/schema";
 import { CreateServicePostDialog } from "./create-service-post-dialog";
 
-type DirectionFilter = "ALL" | ServiceDirection;
+type DirectionFilter = "ALL" | ServiceDirection | "MINE";
 type CategoryFilter = "ALL" | ServiceCategory;
+
+const LIVE_POLL_INTERVAL_MS = 8000;
 
 const CATEGORY_ICONS: Record<CategoryFilter, LucideIcon> = {
   ALL: LayoutGrid,
@@ -67,6 +77,15 @@ function formatServicePrice(priceCents: number | null): string {
   });
 }
 
+interface EditingServiceState {
+  id: string;
+  category: ServiceCategory;
+  title: string;
+  description: string;
+  availability: string;
+  priceBrl: string;
+}
+
 export function ServicesBoard({
   currentUserId,
   initialPosts,
@@ -80,13 +99,184 @@ export function ServicesBoard({
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>("ALL");
   const [search, setSearch] = useState("");
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [dialogDirection, setDialogDirection] =
+    useState<ServiceDirection>("OFFER");
   const [contactTarget, setContactTarget] =
     useState<WhatsAppContactTarget | null>(null);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [editing, setEditing] = useState<EditingServiceState | null>(null);
+  const [confirmCloseId, setConfirmCloseId] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const refreshPosts = useCallback(async () => {
+    try {
+      const response = await fetch("/api/services", { cache: "no-store" });
+      if (!response.ok) {
+        return;
+      }
+      const data = (await response.json()) as { posts?: ServicePostDto[] };
+      if (data.posts) {
+        setPosts(data.posts);
+      }
+    } catch {
+      // Ignore transient network errors during background sync.
+    }
+  }, []);
+
+  useEffect(() => {
+    const triggerRefreshIfVisible = () => {
+      if (document.visibilityState === "visible") {
+        void refreshPosts();
+      }
+    };
+
+    const intervalId = window.setInterval(
+      triggerRefreshIfVisible,
+      LIVE_POLL_INTERVAL_MS,
+    );
+
+    const handleServiceWorkerMessage = (event: MessageEvent) => {
+      if (
+        typeof event.data === "object" &&
+        event.data !== null &&
+        "type" in event.data &&
+        event.data.type === "CONDOHUB_PUSH_RECEIVED"
+      ) {
+        void refreshPosts();
+      }
+    };
+
+    document.addEventListener("visibilitychange", triggerRefreshIfVisible);
+    window.addEventListener("focus", triggerRefreshIfVisible);
+    window.addEventListener("online", triggerRefreshIfVisible);
+    window.addEventListener(SERVICES_UPDATED_EVENT, refreshPosts);
+    navigator.serviceWorker?.addEventListener(
+      "message",
+      handleServiceWorkerMessage,
+    );
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", triggerRefreshIfVisible);
+      window.removeEventListener("focus", triggerRefreshIfVisible);
+      window.removeEventListener("online", triggerRefreshIfVisible);
+      window.removeEventListener(SERVICES_UPDATED_EVENT, refreshPosts);
+      navigator.serviceWorker?.removeEventListener(
+        "message",
+        handleServiceWorkerMessage,
+      );
+    };
+  }, [refreshPosts]);
+
+  function openCreateDialog(direction: ServiceDirection) {
+    setDialogDirection(direction);
+    setDialogOpen(true);
+  }
+
+  async function handleSaveEdit(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editing) {
+      return;
+    }
+
+    const trimmedPrice = editing.priceBrl.trim();
+    let priceCents: number | null = null;
+    if (trimmedPrice.length > 0) {
+      const parsed = Number.parseFloat(
+        trimmedPrice.replace(/\s+/g, "").replace(",", "."),
+      );
+      if (!Number.isFinite(parsed) || parsed <= 0) {
+        setErrorMessage("Informe um valor válido maior que zero.");
+        return;
+      }
+      priceCents = Math.round(parsed * 100);
+    }
+
+    setBusyId(editing.id);
+    setErrorMessage(null);
+    setFeedback(null);
+
+    try {
+      const response = await fetch(`/api/services/${editing.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          category: editing.category,
+          title: editing.title,
+          description: editing.description,
+          availability:
+            editing.availability.trim().length > 0
+              ? editing.availability.trim()
+              : null,
+          priceCents,
+        }),
+      });
+
+      const body = (await response.json().catch(() => ({}))) as {
+        post?: ServicePostDto;
+        error?: { message?: string };
+      };
+
+      if (!response.ok || !body.post) {
+        setErrorMessage(body.error?.message ?? "Erro ao salvar edição.");
+        return;
+      }
+
+      setEditing(null);
+      setFeedback(`Serviço "${body.post.title}" atualizado.`);
+      await refreshPosts();
+    } catch {
+      setErrorMessage("Erro de conexão ao salvar edição.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleClosePost(post: ServicePostDto) {
+    setBusyId(post.id);
+    setErrorMessage(null);
+    setFeedback(null);
+
+    try {
+      const response = await fetch(`/api/services/${post.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: "CLOSED" }),
+      });
+
+      const body = (await response.json().catch(() => ({}))) as {
+        post?: ServicePostDto;
+        error?: { message?: string };
+      };
+
+      if (!response.ok || !body.post) {
+        setErrorMessage(
+          body.error?.message ?? "Não foi possível encerrar a publicação.",
+        );
+        return;
+      }
+
+      setConfirmCloseId(null);
+      setFeedback(`Publicação "${post.title}" encerrada.`);
+      emitNotificationsUpdated();
+      await refreshPosts();
+    } catch {
+      setErrorMessage("Erro de conexão ao encerrar publicação.");
+    } finally {
+      setBusyId(null);
+    }
+  }
 
   const normalizedSearch = search.trim().toLowerCase();
   const visiblePosts = posts.filter((post) => {
-    if (directionFilter !== "ALL" && post.direction !== directionFilter) {
+    if (directionFilter === "MINE" && post.authorId !== currentUserId) {
+      return false;
+    }
+    if (
+      (directionFilter === "OFFER" || directionFilter === "REQUEST") &&
+      post.direction !== directionFilter
+    ) {
       return false;
     }
     if (categoryFilter !== "ALL" && post.category !== categoryFilter) {
@@ -104,22 +294,32 @@ export function ServicesBoard({
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between gap-2">
+      <div className="space-y-2.5">
         <div>
           <h1 className="text-lg font-bold text-slate-900">Guia de Serviços</h1>
           <p className="text-xs text-slate-500">
-            Ofertas e solicitações entre vizinhos
+            Ofertas e solicitações entre vizinhos • Atualização automática
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setDialogOpen(true)}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-teal-800"
-        >
-          <Plus className="h-4 w-4" aria-hidden="true" />
-          <span>Publicar</span>
-        </button>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => openCreateDialog("OFFER")}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-teal-700 px-3 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-teal-800"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            <span>Oferecer serviço</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => openCreateDialog("REQUEST")}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2.5 text-xs font-semibold text-indigo-800 transition-colors hover:bg-indigo-100"
+          >
+            <HandHelping className="h-4 w-4" aria-hidden="true" />
+            <span>Solicitar serviço</span>
+          </button>
+        </div>
       </div>
 
       <div className="space-y-2.5">
@@ -138,23 +338,22 @@ export function ServicesBoard({
           />
         </div>
 
-        <div
-          role="tablist"
-          aria-label="Filtrar por direção"
-          className="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1"
+        <fieldset
+          aria-label="Filtrar por tipo de publicação"
+          className="grid grid-cols-4 gap-1 rounded-xl border-0 bg-slate-100 p-1"
         >
           {(
             [
               { key: "ALL", label: "Todos" },
               { key: "OFFER", label: "Ofertas" },
-              { key: "REQUEST", label: "Solicitações" },
+              { key: "REQUEST", label: "Pedidos" },
+              { key: "MINE", label: "Meus" },
             ] as const
           ).map((tab) => (
             <button
               key={tab.key}
               type="button"
-              role="tab"
-              aria-selected={directionFilter === tab.key}
+              aria-pressed={directionFilter === tab.key}
               onClick={() => setDirectionFilter(tab.key)}
               className={`rounded-lg py-1.5 text-xs font-semibold transition-colors ${
                 directionFilter === tab.key
@@ -165,7 +364,7 @@ export function ServicesBoard({
               {tab.label}
             </button>
           ))}
-        </div>
+        </fieldset>
 
         <div className="space-y-2 rounded-2xl border border-slate-200 bg-white p-3">
           <div className="flex items-center justify-between gap-2">
@@ -211,6 +410,24 @@ export function ServicesBoard({
         </div>
       </div>
 
+      {feedback ? (
+        <div
+          role="status"
+          className="rounded-xl border border-teal-200 bg-teal-50 px-3.5 py-2.5 text-xs font-medium text-teal-800"
+        >
+          {feedback}
+        </div>
+      ) : null}
+
+      {errorMessage ? (
+        <div
+          role="alert"
+          className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700"
+        >
+          {errorMessage}
+        </div>
+      ) : null}
+
       {visiblePosts.length === 0 ? (
         <div className="space-y-2 rounded-2xl border border-dashed border-slate-200 bg-slate-50 px-4 py-10 text-center">
           <Wrench
@@ -221,19 +438,28 @@ export function ServicesBoard({
             Nenhum serviço encontrado
           </p>
           <p className="text-xs text-slate-500">
-            Divulgue seu trabalho ou peça uma indicação usando o botão acima.
+            Divulgue seu trabalho ou peça uma indicação usando os botões acima.
           </p>
         </div>
       ) : (
         <ul className="space-y-3">
           {visiblePosts.map((post) => {
             const isOwner = post.authorId === currentUserId;
+            const isBusy = busyId === post.id;
+            const isEditingThis = editing?.id === post.id;
+            const isConfirmingClose = confirmCloseId === post.id;
+
             return (
               <li
                 key={post.id}
                 className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs"
               >
                 <div className="flex flex-wrap items-center gap-1.5">
+                  {isOwner ? (
+                    <span className="rounded-full bg-teal-700 px-2.5 py-0.5 text-[11px] font-semibold text-white">
+                      Sua publicação
+                    </span>
+                  ) : null}
                   <span
                     className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
                       post.direction === "OFFER"
@@ -248,7 +474,7 @@ export function ServicesBoard({
                   </span>
                 </div>
 
-                <div className="space-y-1">
+                <div className="space-y-1.5">
                   <div className="flex items-start justify-between gap-2">
                     <h2 className="text-base font-bold text-slate-900">
                       {post.title}
@@ -261,8 +487,12 @@ export function ServicesBoard({
                     {post.description}
                   </p>
                   {post.availability ? (
-                    <p className="text-xs font-medium text-slate-500">
-                      Horários: {post.availability}
+                    <p className="inline-flex items-center gap-1.5 rounded-lg bg-teal-50/80 px-2.5 py-1 text-xs font-semibold text-teal-900">
+                      <CalendarClock
+                        className="h-3.5 w-3.5 shrink-0 text-teal-700"
+                        aria-hidden="true"
+                      />
+                      <span>{post.availability}</span>
                     </p>
                   ) : null}
                 </div>
@@ -281,9 +511,167 @@ export function ServicesBoard({
                 </div>
 
                 {isOwner ? (
-                  <p className="text-center text-xs font-medium text-slate-500">
-                    Sua publicação • Gerencie em Perfil
-                  </p>
+                  <div className="space-y-2.5">
+                    {isEditingThis ? (
+                      <form
+                        onSubmit={handleSaveEdit}
+                        className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50 p-3"
+                      >
+                        <select
+                          aria-label="Categoria"
+                          value={editing.category}
+                          onChange={(e) =>
+                            setEditing({
+                              ...editing,
+                              category: e.target.value as ServiceCategory,
+                            })
+                          }
+                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900"
+                        >
+                          {SERVICE_CATEGORY_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="text"
+                          required
+                          minLength={3}
+                          maxLength={120}
+                          value={editing.title}
+                          onChange={(e) =>
+                            setEditing({ ...editing, title: e.target.value })
+                          }
+                          placeholder="Título"
+                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900"
+                        />
+                        <textarea
+                          rows={2}
+                          required
+                          minLength={5}
+                          maxLength={1500}
+                          value={editing.description}
+                          onChange={(e) =>
+                            setEditing({
+                              ...editing,
+                              description: e.target.value,
+                            })
+                          }
+                          placeholder="Descrição"
+                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900"
+                        />
+                        <input
+                          type="text"
+                          maxLength={120}
+                          value={editing.availability}
+                          onChange={(e) =>
+                            setEditing({
+                              ...editing,
+                              availability: e.target.value,
+                            })
+                          }
+                          placeholder="Dias e horários (opcional)"
+                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900"
+                        />
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={editing.priceBrl}
+                          onChange={(e) =>
+                            setEditing({ ...editing, priceBrl: e.target.value })
+                          }
+                          placeholder="Valor R$ (vazio = A combinar)"
+                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900"
+                        />
+                        <div className="flex gap-2">
+                          <button
+                            type="submit"
+                            disabled={isBusy}
+                            className="flex-1 rounded-xl bg-teal-700 px-3 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60"
+                          >
+                            {isBusy ? "Salvando..." : "Salvar alterações"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => setEditing(null)}
+                            className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600"
+                          >
+                            Cancelar
+                          </button>
+                        </div>
+                      </form>
+                    ) : null}
+
+                    {isConfirmingClose ? (
+                      <div className="space-y-2 rounded-xl border border-rose-200 bg-rose-50/50 p-2.5">
+                        <p className="text-center text-[11px] font-medium text-rose-800">
+                          Deseja encerrar esta publicação? Ela sairá do mural.
+                        </p>
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleClosePost(post)}
+                            className="flex-1 rounded-lg bg-rose-600 px-2.5 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-60"
+                          >
+                            {isBusy
+                              ? "Encerrando..."
+                              : "Confirmar encerramento"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => setConfirmCloseId(null)}
+                            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600"
+                          >
+                            Manter
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() =>
+                            setEditing(
+                              isEditingThis
+                                ? null
+                                : {
+                                    id: post.id,
+                                    category: post.category,
+                                    title: post.title,
+                                    description: post.description,
+                                    availability: post.availability ?? "",
+                                    priceBrl:
+                                      post.priceCents && post.priceCents > 0
+                                        ? (post.priceCents / 100)
+                                            .toFixed(2)
+                                            .replace(".", ",")
+                                        : "",
+                                  },
+                            )
+                          }
+                          className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                        >
+                          <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Editar</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => setConfirmCloseId(post.id)}
+                          className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl border border-rose-200 bg-white px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                        >
+                          <X className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Encerrar</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 ) : (
                   <button
                     type="button"
@@ -312,10 +700,15 @@ export function ServicesBoard({
 
       <CreateServicePostDialog
         open={dialogOpen}
+        initialDirection={dialogDirection}
         onClose={() => setDialogOpen(false)}
         onCreated={(created) => {
           setPosts((prev) => [created, ...prev]);
-          setToastMessage(`Serviço "${created.title}" publicado.`);
+          setFeedback(
+            created.direction === "REQUEST"
+              ? `Solicitação "${created.title}" publicada! Os vizinhos serão notificados.`
+              : `Serviço "${created.title}" publicado.`,
+          );
         }}
       />
 
@@ -325,9 +718,12 @@ export function ServicesBoard({
       />
 
       <ToastBanner
-        kind="success"
-        message={toastMessage}
-        onDismiss={() => setToastMessage(null)}
+        kind={errorMessage ? "error" : "success"}
+        message={errorMessage ?? feedback}
+        onDismiss={() => {
+          setErrorMessage(null);
+          setFeedback(null);
+        }}
       />
     </div>
   );

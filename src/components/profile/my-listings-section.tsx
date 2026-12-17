@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  Check,
   CheckCircle2,
   MapPin,
   MessageCircle,
@@ -20,6 +19,11 @@ import type {
   ListingStatus,
   ServicePostStatus,
 } from "@/generated/prisma/client";
+import {
+  emitClassifiedsUpdated,
+  emitNotificationsUpdated,
+  emitServicesUpdated,
+} from "@/lib/client/live-events";
 import type { ClassifiedItemDto } from "@/modules/classifieds/schema";
 import type { GarageListingDto } from "@/modules/garage/schema";
 import type { ReservationDetailDto } from "@/modules/reservations/schema";
@@ -151,6 +155,8 @@ export function MyListingsSection({
       setOutgoing((prev) =>
         prev.map((r) => (r.id === updated.id ? updated : r)),
       );
+      emitNotificationsUpdated();
+      emitClassifiedsUpdated();
     } catch {
       setErrorMessage("Erro de conexão ao cancelar reserva.");
     } finally {
@@ -197,6 +203,8 @@ export function MyListingsSection({
             : item,
         ),
       );
+      emitNotificationsUpdated();
+      emitClassifiedsUpdated();
     } catch {
       setErrorMessage("Erro de conexão ao atualizar reserva.");
     } finally {
@@ -267,6 +275,7 @@ export function MyListingsSection({
       setMyServicePosts((prev) =>
         prev.map((item) => (item.id === updated.id ? updated : item)),
       );
+      emitServicesUpdated();
     } catch {
       setErrorMessage("Erro de conexão ao atualizar serviço.");
     } finally {
@@ -376,6 +385,7 @@ export function MyListingsSection({
         setMyServicePosts((prev) =>
           prev.map((s) => (s.id === updated.id ? updated : s)),
         );
+        emitServicesUpdated();
       }
 
       setEditing(null);
@@ -551,14 +561,14 @@ export function MyListingsSection({
                       </div>
                       <span
                         className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                          res.status === "CONFIRMED"
+                          res.targetStatus === "CLOSED"
                             ? "bg-teal-50 text-teal-800"
                             : "bg-amber-50 text-amber-800"
                         }`}
                       >
-                        {res.status === "CONFIRMED"
-                          ? "Confirmada"
-                          : "Aguardando"}
+                        {res.targetStatus === "CLOSED"
+                          ? "Concluído"
+                          : "Reservado"}
                       </span>
                     </div>
 
@@ -586,20 +596,6 @@ export function MyListingsSection({
                         <span>Chamar no WhatsApp</span>
                       </button>
 
-                      {res.status === "PENDING_OWNER" ? (
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() =>
-                            handleReviewReservation(res, "CONFIRM", false)
-                          }
-                          className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-teal-700 px-3 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
-                        >
-                          <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Confirmar</span>
-                        </button>
-                      ) : null}
-
                       {res.targetStatus !== "CLOSED" ? (
                         <button
                           type="button"
@@ -607,13 +603,13 @@ export function MyListingsSection({
                           onClick={() =>
                             handleReviewReservation(res, "CONFIRM", true)
                           }
-                          className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl border border-teal-200 bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-800 hover:bg-teal-100 disabled:opacity-50"
+                          className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-teal-700 px-3 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
                         >
                           <CheckCircle2
                             className="h-3.5 w-3.5"
                             aria-hidden="true"
                           />
-                          <span>Concluir item</span>
+                          <span>Marcar como entregue</span>
                         </button>
                       ) : null}
 
@@ -1229,7 +1225,7 @@ export function MyListingsSection({
                               availability: e.target.value,
                             })
                           }
-                          placeholder="Horários (opcional)"
+                          placeholder="Dias e horários (opcional)"
                           className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
                         />
                         <input
@@ -1328,11 +1324,11 @@ export function MyListingsSection({
                             : "bg-amber-50 text-amber-800"
                       }`}
                     >
-                      {res.status === "CONFIRMED"
-                        ? "Confirmada"
+                      {res.targetStatus === "CLOSED"
+                        ? "Concluído"
                         : res.status === "CANCELLED"
                           ? "Cancelada"
-                          : "Pendente"}
+                          : "Reservado"}
                     </span>
                   </div>
 

@@ -5,6 +5,7 @@ import type {
 } from "@/generated/prisma/client";
 import type { GarageListingDto } from "@/modules/garage/schema";
 import type { createGarageService } from "@/modules/garage/service";
+import type { ReservationDetailDto } from "@/modules/reservations/schema";
 import type { ServicePostDto } from "@/modules/services/schema";
 import type { ApprovedMembershipContext } from "@/shared/security/guards";
 import type { PushSubscriptionRecord, WebPushSender } from "../push";
@@ -79,6 +80,7 @@ function createFakeNotificationsRepo(
       createdAt: row.createdAt.toISOString(),
       target: null,
       serviceTarget: null,
+      reservationTarget: null,
     };
   }
 
@@ -189,6 +191,30 @@ function createFakeNotificationsRepo(
           n.condominiumId === condominiumId &&
           n.userId === userId &&
           n.type === "GARAGE_LOAN_REQUEST" &&
+          n.targetId === targetId
+        ) {
+          n.responseStatus = responseStatus;
+          if (readAt !== undefined) {
+            n.readAt = readAt;
+          }
+          count += 1;
+        }
+      }
+      return count;
+    },
+    async updateReservationNotificationForUser({
+      condominiumId,
+      userId,
+      targetId,
+      responseStatus,
+      readAt,
+    }) {
+      let count = 0;
+      for (const n of notifications) {
+        if (
+          n.condominiumId === condominiumId &&
+          n.userId === userId &&
+          n.type === "CLASSIFIED_RESERVATION_CREATED" &&
           n.targetId === targetId
         ) {
           n.responseStatus = responseStatus;
@@ -681,5 +707,94 @@ describe("notifications service", () => {
     );
     expect(lenderNotice).toBeDefined();
     expect(lenderNotice?.body).toContain("Sua vaga está liberada");
+  });
+
+  it("notifies owner on classified reservation and notifies involved party on confirm/cancel", async () => {
+    const { notifications, repository } = createFakeNotificationsRepo([]);
+    const service = createNotificationsService({
+      repo: repository,
+      pushSender: {
+        isConfigured: () => false,
+        getPublicKey: () => null,
+        sendToSubscriptions: async () => ({
+          configured: false,
+          sent: 0,
+          expiredEndpoints: [],
+        }),
+      },
+    });
+
+    const sampleReservation: ReservationDetailDto = {
+      id: "res-1",
+      condominiumId: "condo-1",
+      targetType: "CLASSIFIED",
+      targetId: "item-1",
+      targetTitle: "Bicicleta Aro 29",
+      targetStatus: "RESERVED",
+      requesterId: "buyer-1",
+      ownerId: "seller-1",
+      status: "PENDING_OWNER",
+      createdAt: new Date().toISOString(),
+      requester: {
+        id: "buyer-1",
+        firstName: "Lucas",
+        block: "Torre B",
+        unit: "202",
+        whatsappMasked: "(11) 9****-**22",
+      },
+      owner: {
+        id: "seller-1",
+        firstName: "Mariana",
+        block: "Torre A",
+        unit: "101",
+        whatsappMasked: "(11) 9****-**11",
+      },
+    };
+
+    await service.notifyClassifiedReservationCreated({
+      actor: makeActor("buyer-1", "condo-1"),
+      reservation: sampleReservation,
+    });
+
+    const ownerCreatedNotif = notifications.find(
+      (n) =>
+        n.userId === "seller-1" && n.type === "CLASSIFIED_RESERVATION_CREATED",
+    );
+    expect(ownerCreatedNotif).toBeDefined();
+    expect(ownerCreatedNotif?.body).toContain("Bicicleta Aro 29");
+
+    await service.notifyClassifiedReservationReviewed({
+      actor: makeActor("seller-1", "condo-1"),
+      reservation: { ...sampleReservation, status: "CONFIRMED" },
+      action: "CONFIRM",
+      completeListing: false,
+    });
+
+    expect(ownerCreatedNotif?.responseStatus).toBe("ACCEPTED");
+    const buyerConfirmedNotif = notifications.find(
+      (n) =>
+        n.userId === "buyer-1" && n.type === "CLASSIFIED_RESERVATION_CONFIRMED",
+    );
+    expect(buyerConfirmedNotif).toBeDefined();
+    expect(buyerConfirmedNotif?.body).toContain("confirmada");
+
+    await service.notifyClassifiedReservationReviewed({
+      actor: makeActor("buyer-1", "condo-1"),
+      reservation: {
+        ...sampleReservation,
+        status: "CANCELLED",
+        targetStatus: "AVAILABLE",
+      },
+      action: "CANCEL",
+      completeListing: false,
+    });
+
+    const ownerCancelledNotif = notifications.find(
+      (n) =>
+        n.userId === "seller-1" &&
+        n.type === "CLASSIFIED_RESERVATION_CANCELLED",
+    );
+    expect(ownerCancelledNotif).toBeDefined();
+    expect(ownerCancelledNotif?.body).toContain("voltou a ficar disponível");
   });
 });

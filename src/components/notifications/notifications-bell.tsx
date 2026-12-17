@@ -18,6 +18,7 @@ import {
 } from "@/components/contacts/whatsapp-contact-sheet";
 import { OfferGarageSpotDialog } from "@/components/garage/offer-garage-spot-dialog";
 import {
+  emitClassifiedsUpdated,
   emitGarageUpdated,
   NOTIFICATIONS_UPDATED_EVENT,
 } from "@/lib/client/live-events";
@@ -252,6 +253,49 @@ export function NotificationsBell() {
     }
   }
 
+  async function handleReviewReservation(
+    notification: NotificationItemDto,
+    action: "CONFIRM" | "CANCEL",
+    completeListing = false,
+  ) {
+    const resTarget = notification.reservationTarget;
+    if (!resTarget) {
+      return;
+    }
+
+    setBusyId(notification.id);
+    setErrorMessage(null);
+
+    try {
+      const response = await fetch(`/api/reservations/${resTarget.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, completeListing }),
+      });
+
+      const body = (await response.json().catch(() => ({}))) as {
+        error?: { message?: string };
+      };
+
+      if (!response.ok) {
+        setErrorMessage(
+          body.error?.message ?? "Não foi possível atualizar a reserva.",
+        );
+        return;
+      }
+
+      if (!notification.readAt) {
+        await handleRespond(notification, "READ");
+      }
+      await loadNotifications();
+      emitClassifiedsUpdated();
+    } catch {
+      setErrorMessage("Erro de conexão ao atualizar reserva.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   async function handleMarkAllRead() {
     try {
       const response = await fetch("/api/notifications/read-all", {
@@ -353,7 +397,9 @@ export function NotificationsBell() {
                   Boolean(item.target?.lenderId) &&
                   item.target?.lenderId === item.userId;
 
-                const isCancelledNotice = item.type === "GARAGE_LOAN_CANCELLED";
+                const isCancelledNotice =
+                  item.type === "GARAGE_LOAN_CANCELLED" ||
+                  item.type === "CLASSIFIED_RESERVATION_CANCELLED";
 
                 return (
                   <li
@@ -547,14 +593,154 @@ export function NotificationsBell() {
                           </button>
                         ) : null}
                       </div>
+                    ) : item.type === "CLASSIFIED_RESERVATION_CREATED" ? (
+                      item.reservationTarget?.status === "CANCELLED" ||
+                      !item.reservationTarget ? (
+                        <p className="rounded-xl bg-slate-100 px-3 py-2 text-center text-[11px] font-medium text-slate-600">
+                          Esta reserva foi cancelada.
+                        </p>
+                      ) : item.reservationTarget.targetStatus === "CLOSED" ? (
+                        <div className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700">
+                          <CheckCircle2
+                            className="h-4 w-4 shrink-0 text-teal-700"
+                            aria-hidden="true"
+                          />
+                          <span>Anúncio concluído</span>
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const target = item.reservationTarget;
+                              if (!target) return;
+                              if (!item.readAt) {
+                                void handleRespond(item, "READ");
+                              }
+                              setContactTarget({
+                                targetType: "RESERVATION",
+                                targetId: target.id,
+                                title: target.targetTitle,
+                                authorFirstName: target.requesterFirstName,
+                                block: target.requesterBlock,
+                                unit: target.requesterUnit,
+                                whatsappMasked: target.requesterWhatsappMasked,
+                              });
+                            }}
+                            className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+                          >
+                            <MessageCircle
+                              className="h-3.5 w-3.5"
+                              aria-hidden="true"
+                            />
+                            <span>Chamar no WhatsApp</span>
+                          </button>
+
+                          <div className="flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                void handleReviewReservation(
+                                  item,
+                                  "CONFIRM",
+                                  true,
+                                )
+                              }
+                              className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-teal-700 px-3 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60"
+                            >
+                              <CheckCircle2
+                                className="h-3.5 w-3.5"
+                                aria-hidden="true"
+                              />
+                              <span>Marcar como entregue</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                void handleReviewReservation(
+                                  item,
+                                  "CANCEL",
+                                  false,
+                                )
+                              }
+                              className="inline-flex items-center justify-center gap-1 rounded-xl border border-rose-200 bg-white px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-60"
+                            >
+                              <X className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Cancelar reserva</span>
+                            </button>
+                          </div>
+                        </div>
+                      )
+                    ) : item.type === "CLASSIFIED_RESERVATION_CONFIRMED" ? (
+                      <div className="space-y-2">
+                        {item.reservationTarget?.status === "CONFIRMED" &&
+                        item.reservationTarget.targetStatus !== "CLOSED" ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const target = item.reservationTarget;
+                              if (!target) return;
+                              if (!item.readAt) {
+                                void handleRespond(item, "READ");
+                              }
+                              setContactTarget({
+                                targetType: "RESERVATION",
+                                targetId: target.id,
+                                title: target.targetTitle,
+                                authorFirstName: target.ownerFirstName,
+                                block: target.ownerBlock,
+                                unit: target.ownerUnit,
+                                whatsappMasked: target.ownerWhatsappMasked,
+                              });
+                            }}
+                            className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+                          >
+                            <MessageCircle
+                              className="h-3.5 w-3.5"
+                              aria-hidden="true"
+                            />
+                            <span>Chamar no WhatsApp</span>
+                          </button>
+                        ) : null}
+                        <div className="flex items-center justify-between gap-2">
+                          <Link
+                            href="/classifieds"
+                            onClick={() => dialogRef.current?.close()}
+                            className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 underline underline-offset-2"
+                          >
+                            <span>Ver em Classificados</span>
+                          </Link>
+                          {!item.readAt ? (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleRespond(item, "READ")}
+                              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100"
+                            >
+                              <Check className="h-3 w-3" aria-hidden="true" />
+                              <span>Lida</span>
+                            </button>
+                          ) : null}
+                        </div>
+                      </div>
                     ) : isCancelledNotice ? (
                       <div className="flex items-center justify-between gap-2">
                         <Link
-                          href="/garage"
+                          href={
+                            item.type === "CLASSIFIED_RESERVATION_CANCELLED"
+                              ? "/classifieds"
+                              : "/garage"
+                          }
                           onClick={() => dialogRef.current?.close()}
                           className="inline-flex items-center gap-1 text-xs font-semibold text-amber-900 underline underline-offset-2"
                         >
-                          <span>Ver na Garagem</span>
+                          <span>
+                            {item.type === "CLASSIFIED_RESERVATION_CANCELLED"
+                              ? "Ver em Classificados"
+                              : "Ver na Garagem"}
+                          </span>
                         </Link>
                         {!item.readAt ? (
                           <button

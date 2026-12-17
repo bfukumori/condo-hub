@@ -8,6 +8,7 @@ import { getPrismaClient } from "@/shared/db/prisma";
 import type { PushSubscriptionRecord } from "./push";
 import type {
   NotificationItemDto,
+  NotificationReservationTargetPreviewDto,
   NotificationServiceTargetPreviewDto,
   NotificationTargetPreviewDto,
 } from "./schema";
@@ -73,6 +74,13 @@ export interface NotificationsRepository {
     };
   }): Promise<NotificationItemDto | null>;
   updateGarageRequestNotificationForUser(params: {
+    condominiumId: string;
+    userId: string;
+    targetId: string;
+    responseStatus: NotificationResponseStatus;
+    readAt?: Date | null;
+  }): Promise<number>;
+  updateReservationNotificationForUser(params: {
     condominiumId: string;
     userId: string;
     targetId: string;
@@ -254,6 +262,7 @@ function mapNotificationDto(
   row: RawNotificationRow,
   targets: Map<string, NotificationTargetPreviewDto>,
   serviceTargets: Map<string, NotificationServiceTargetPreviewDto>,
+  reservationTargets: Map<string, NotificationReservationTargetPreviewDto>,
 ): NotificationItemDto {
   const isGarage =
     row.type === "GARAGE_LOAN_REQUEST" ||
@@ -261,6 +270,10 @@ function mapNotificationDto(
     row.type === "GARAGE_LOAN_CANCELLED";
   const isService =
     row.type === "SERVICE_REQUEST" || row.type === "SERVICE_OFFER_CONTACT";
+  const isReservation =
+    row.type === "CLASSIFIED_RESERVATION_CREATED" ||
+    row.type === "CLASSIFIED_RESERVATION_CONFIRMED" ||
+    row.type === "CLASSIFIED_RESERVATION_CANCELLED";
 
   return {
     id: row.id,
@@ -279,7 +292,134 @@ function mapNotificationDto(
       isService && row.targetId
         ? (serviceTargets.get(row.targetId) ?? null)
         : null,
+    reservationTarget:
+      isReservation && row.targetId
+        ? (reservationTargets.get(row.targetId) ?? null)
+        : null,
   };
+}
+
+async function loadReservationTargetsMap(
+  prisma: PrismaClient,
+  condominiumId: string,
+  viewerUserId: string,
+  rows: RawNotificationRow[],
+): Promise<Map<string, NotificationReservationTargetPreviewDto>> {
+  const targetIds = Array.from(
+    new Set(
+      rows
+        .filter(
+          (r) =>
+            (r.type === "CLASSIFIED_RESERVATION_CREATED" ||
+              r.type === "CLASSIFIED_RESERVATION_CONFIRMED" ||
+              r.type === "CLASSIFIED_RESERVATION_CANCELLED") &&
+            r.targetId,
+        )
+        .map((r) => r.targetId as string),
+    ),
+  );
+
+  const map = new Map<string, NotificationReservationTargetPreviewDto>();
+  if (targetIds.length === 0) {
+    return map;
+  }
+
+  const reservations = await prisma.reservation.findMany({
+    where: {
+      condominiumId,
+      id: { in: targetIds },
+    },
+    select: {
+      id: true,
+      status: true,
+      targetType: true,
+      targetId: true,
+      ownerId: true,
+      requesterId: true,
+    },
+  });
+
+  const visibleReservations = reservations.filter(
+    (r) => r.ownerId === viewerUserId || r.requesterId === viewerUserId,
+  );
+  if (visibleReservations.length === 0) {
+    return map;
+  }
+
+  const classifiedIds = Array.from(
+    new Set(
+      visibleReservations
+        .filter((r) => r.targetType === "CLASSIFIED")
+        .map((r) => r.targetId),
+    ),
+  );
+  const participantIds = Array.from(
+    new Set(visibleReservations.flatMap((r) => [r.ownerId, r.requesterId])),
+  );
+
+  const [classifieds, memberships] = await Promise.all([
+    classifiedIds.length > 0
+      ? prisma.classifiedItem.findMany({
+          where: { condominiumId, id: { in: classifiedIds } },
+          select: { id: true, title: true, status: true },
+        })
+      : Promise.resolve([]),
+    participantIds.length > 0
+      ? prisma.membership.findMany({
+          where: { condominiumId, userId: { in: participantIds } },
+          select: {
+            userId: true,
+            block: true,
+            unit: true,
+            user: {
+              select: {
+                fullName: true,
+                whatsappMasked: true,
+              },
+            },
+          },
+        })
+      : Promise.resolve([]),
+  ]);
+
+  const classifiedMap = new Map(classifieds.map((c) => [c.id, c]));
+  const participantsMap = new Map(
+    memberships.map((m) => [
+      m.userId,
+      {
+        firstName: extractFirstName(m.user.fullName),
+        block: m.block,
+        unit: m.unit,
+        whatsappMasked: m.user.whatsappMasked,
+      },
+    ]),
+  );
+
+  for (const res of visibleReservations) {
+    const item = classifiedMap.get(res.targetId);
+    const owner = participantsMap.get(res.ownerId);
+    const requester = participantsMap.get(res.requesterId);
+
+    map.set(res.id, {
+      id: res.id,
+      status: res.status,
+      targetId: res.targetId,
+      targetTitle: item?.title ?? "Anúncio",
+      targetStatus: item?.status ?? "AVAILABLE",
+      ownerId: res.ownerId,
+      ownerFirstName: owner?.firstName ?? "Morador",
+      ownerBlock: owner?.block ?? "-",
+      ownerUnit: owner?.unit ?? "-",
+      ownerWhatsappMasked: owner?.whatsappMasked ?? "",
+      requesterId: res.requesterId,
+      requesterFirstName: requester?.firstName ?? "Morador",
+      requesterBlock: requester?.block ?? "-",
+      requesterUnit: requester?.unit ?? "-",
+      requesterWhatsappMasked: requester?.whatsappMasked ?? "",
+    });
+  }
+
+  return map;
 }
 
 async function loadServiceTargetsMap(
@@ -440,7 +580,7 @@ export function createNotificationsRepository(
           targetId: row.targetId,
         },
       });
-      return mapNotificationDto(created, new Map(), new Map());
+      return mapNotificationDto(created, new Map(), new Map(), new Map());
     },
 
     async listNotificationsForUser({ condominiumId, userId, limit = 30 }) {
@@ -450,12 +590,13 @@ export function createNotificationsRepository(
         take: limit,
       });
 
-      const [targets, serviceTargets] = await Promise.all([
+      const [targets, serviceTargets, reservationTargets] = await Promise.all([
         loadTargetsMap(prisma, condominiumId, userId, rows),
         loadServiceTargetsMap(prisma, condominiumId, rows),
+        loadReservationTargetsMap(prisma, condominiumId, userId, rows),
       ]);
       return rows.map((row) =>
-        mapNotificationDto(row, targets, serviceTargets),
+        mapNotificationDto(row, targets, serviceTargets, reservationTargets),
       );
     },
 
@@ -476,11 +617,17 @@ export function createNotificationsRepository(
       if (!row) {
         return null;
       }
-      const [targets, serviceTargets] = await Promise.all([
+      const [targets, serviceTargets, reservationTargets] = await Promise.all([
         loadTargetsMap(prisma, condominiumId, userId, [row]),
         loadServiceTargetsMap(prisma, condominiumId, [row]),
+        loadReservationTargetsMap(prisma, condominiumId, userId, [row]),
       ]);
-      return mapNotificationDto(row, targets, serviceTargets);
+      return mapNotificationDto(
+        row,
+        targets,
+        serviceTargets,
+        reservationTargets,
+      );
     },
 
     async updateNotificationForUser({ id, condominiumId, userId, data }) {
@@ -497,11 +644,17 @@ export function createNotificationsRepository(
       if (!refreshed) {
         return null;
       }
-      const [targets, serviceTargets] = await Promise.all([
+      const [targets, serviceTargets, reservationTargets] = await Promise.all([
         loadTargetsMap(prisma, condominiumId, userId, [refreshed]),
         loadServiceTargetsMap(prisma, condominiumId, [refreshed]),
+        loadReservationTargetsMap(prisma, condominiumId, userId, [refreshed]),
       ]);
-      return mapNotificationDto(refreshed, targets, serviceTargets);
+      return mapNotificationDto(
+        refreshed,
+        targets,
+        serviceTargets,
+        reservationTargets,
+      );
     },
 
     async updateGarageRequestNotificationForUser({
@@ -516,6 +669,28 @@ export function createNotificationsRepository(
           condominiumId,
           userId,
           type: "GARAGE_LOAN_REQUEST",
+          targetId,
+        },
+        data: {
+          responseStatus,
+          ...(readAt !== undefined ? { readAt } : {}),
+        },
+      });
+      return result.count;
+    },
+
+    async updateReservationNotificationForUser({
+      condominiumId,
+      userId,
+      targetId,
+      responseStatus,
+      readAt,
+    }) {
+      const result = await prisma.notification.updateMany({
+        where: {
+          condominiumId,
+          userId,
+          type: "CLASSIFIED_RESERVATION_CREATED",
           targetId,
         },
         data: {
