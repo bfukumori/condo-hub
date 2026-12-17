@@ -5,6 +5,7 @@ import { encryptWhatsapp, maskWhatsapp } from "@/shared/security/whatsapp";
 import type {
   ContactsRepository,
   ContactTargetRecord,
+  GarageContactRecord,
   ReservationContactRecord,
 } from "../repository";
 import type { ContactAuditLogEntry } from "../schema";
@@ -112,6 +113,37 @@ function createFakeContactsRepo() {
     },
   ];
 
+  const garageLoans: GarageContactRecord[] = [
+    {
+      id: "66666666-6666-4666-8666-666666666666",
+      condominiumId: "condo-a",
+      title: "Vaga para visita",
+      status: "OPEN",
+      requesterId: "req-1",
+      requesterFirstName: "Carlos",
+      requesterWhatsappEncrypted: encryptWhatsapp(requesterPhone, TEST_HEX_KEY),
+      requesterWhatsappMasked: maskWhatsapp(requesterPhone),
+      lenderId: null,
+      lenderFirstName: "Vizinho",
+      lenderWhatsappEncrypted: "",
+      lenderWhatsappMasked: "",
+    },
+    {
+      id: "77777777-7777-4777-8777-777777777777",
+      condominiumId: "condo-a",
+      title: "Vaga domingo",
+      status: "ACCEPTED",
+      requesterId: "req-1",
+      requesterFirstName: "Carlos",
+      requesterWhatsappEncrypted: encryptWhatsapp(requesterPhone, TEST_HEX_KEY),
+      requesterWhatsappMasked: maskWhatsapp(requesterPhone),
+      lenderId: "author-1",
+      lenderFirstName: "Mariana",
+      lenderWhatsappEncrypted: encryptWhatsapp(ownerPhone, TEST_HEX_KEY),
+      lenderWhatsappMasked: maskWhatsapp(ownerPhone),
+    },
+  ];
+
   const repo: ContactsRepository = {
     async findContactTargetInCondominium({
       targetType,
@@ -124,6 +156,13 @@ function createFakeContactsRepo() {
             t.targetType === targetType &&
             t.targetId === targetId &&
             t.condominiumId === condominiumId,
+        ) ?? null
+      );
+    },
+    async findGarageContactInCondominium({ listingId, condominiumId }) {
+      return (
+        garageLoans.find(
+          (g) => g.id === listingId && g.condominiumId === condominiumId,
         ) ?? null
       );
     },
@@ -373,5 +412,63 @@ describe("contacts WhatsApp link service", () => {
       code: "WHATSAPP_UNAVAILABLE",
       statusCode: 404,
     });
+  });
+
+  it("allows garage loan WhatsApp contact between requester and lender and blocks bystanders once accepted", async () => {
+    const { repo, rawPhone, requesterPhone } = createFakeContactsRepo();
+    const service = createContactsService({
+      repo,
+      rateLimiter: createRateLimiter({ windowMs: 60_000, maxRequests: 10 }),
+      encryptionKey: TEST_HEX_KEY,
+      auditLogger: () => {},
+    });
+
+    const requester = makeActor({ userId: "req-1", condominiumId: "condo-a" });
+    const lender = makeActor({ userId: "author-1", condominiumId: "condo-a" });
+    const bystander = makeActor({
+      userId: "other-user",
+      condominiumId: "condo-a",
+    });
+
+    // Bystander can contact requester while OPEN
+    const openLink = await service.generateWhatsappLink({
+      actor: bystander,
+      input: {
+        targetType: "GARAGE",
+        targetId: "66666666-6666-4666-8666-666666666666",
+      },
+    });
+    expect(openLink.whatsappUrl).toContain(`https://wa.me/55${requesterPhone}`);
+
+    // Once ACCEPTED: requester <-> lender works, bystander gets 403
+    const reqToLender = await service.generateWhatsappLink({
+      actor: requester,
+      input: {
+        targetType: "GARAGE",
+        targetId: "77777777-7777-4777-8777-777777777777",
+      },
+    });
+    expect(reqToLender.whatsappUrl).toContain(`https://wa.me/55${rawPhone}`);
+
+    const lenderToReq = await service.generateWhatsappLink({
+      actor: lender,
+      input: {
+        targetType: "GARAGE",
+        targetId: "77777777-7777-4777-8777-777777777777",
+      },
+    });
+    expect(lenderToReq.whatsappUrl).toContain(
+      `https://wa.me/55${requesterPhone}`,
+    );
+
+    await expect(
+      service.generateWhatsappLink({
+        actor: bystander,
+        input: {
+          targetType: "GARAGE",
+          targetId: "77777777-7777-4777-8777-777777777777",
+        },
+      }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
   });
 });

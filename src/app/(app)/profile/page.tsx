@@ -45,10 +45,10 @@ async function ProfileContent() {
   const servicesService = createServicesService();
   const reservationsService = createReservationsService();
 
-  const [myClassifieds, myGarageListings, myServicePosts, reservations] =
+  const [myClassifieds, myGarageLoans, myServicePosts, reservations] =
     await Promise.all([
       classifiedsService.listMyClassifieds({ actor: ctx }),
-      garageService.listMyListings({ actor: ctx }),
+      garageService.listMyLoans({ actor: ctx }),
       servicesService.listMyPosts({ actor: ctx }),
       reservationsService.listMyReservations({ actor: ctx }),
     ]);
@@ -120,8 +120,9 @@ async function ProfileContent() {
       <PwaInstallCard />
 
       <MyListingsSection
+        currentUserId={ctx.user.id}
         initialClassifieds={myClassifieds}
-        initialGarageListings={myGarageListings}
+        initialGarageListings={myGarageLoans}
         initialServicePosts={myServicePosts}
         initialIncomingReservations={reservations.incoming}
         initialOutgoingReservations={reservations.outgoing}

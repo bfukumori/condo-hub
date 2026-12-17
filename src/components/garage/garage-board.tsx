@@ -2,7 +2,6 @@
 
 import {
   Car,
-  Check,
   CheckCircle2,
   Clock,
   HandHelping,
@@ -24,7 +23,6 @@ import {
   GARAGE_UPDATED_EVENT,
 } from "@/lib/client/live-events";
 import type { GarageListingDto, GarageMapDto } from "@/modules/garage/schema";
-import type { ReservationDetailDto } from "@/modules/reservations/schema";
 import { CreateGarageListingDialog } from "./create-garage-listing-dialog";
 import { GarageFloorPlan } from "./garage-floor-plan";
 import {
@@ -32,16 +30,9 @@ import {
   type OfferGarageSpotTarget,
 } from "./offer-garage-spot-dialog";
 
-type StatusFilter = "ALL" | "AVAILABLE" | "RESERVED";
 type ViewMode = "list" | "map";
 
 const LIVE_POLL_INTERVAL_MS = 8000;
-
-const FILTER_TABS: Array<{ key: StatusFilter; label: string }> = [
-  { key: "ALL", label: "Todos" },
-  { key: "AVAILABLE", label: "Em aberto" },
-  { key: "RESERVED", label: "Com oferta" },
-];
 
 export function GarageBoard({
   currentUserId,
@@ -53,7 +44,6 @@ export function GarageBoard({
   currentUserId: string;
   initialMaps: GarageMapDto[];
   initialListings: GarageListingDto[];
-  initialOutgoingReservations?: ReservationDetailDto[];
   initialViewMode?: ViewMode;
   initialSelectedListingId?: string | null;
 }) {
@@ -64,7 +54,6 @@ export function GarageBoard({
   const [viewMode, setViewMode] = useState<ViewMode>(
     initialViewMode === "map" && initialMaps.length > 0 ? "map" : "list",
   );
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
   const [selectedMapId, setSelectedMapId] = useState<string>(
     initialSelectedListing?.mapId ?? initialMaps[0]?.id ?? "",
   );
@@ -85,7 +74,7 @@ export function GarageBoard({
 
   const refreshListings = useCallback(async () => {
     try {
-      const response = await fetch("/api/garage-listings?type=REQUEST", {
+      const response = await fetch("/api/garage-listings", {
         cache: "no-store",
       });
       if (!response.ok) {
@@ -147,14 +136,13 @@ export function GarageBoard({
     };
   }, [refreshListings]);
 
-  const filteredListings = listings.filter((item) =>
-    statusFilter === "ALL" ? true : item.status === statusFilter,
-  );
+  const confirmedLoans = listings.filter((item) => item.status === "ACCEPTED");
+  const openRequests = listings.filter((item) => item.status === "OPEN");
 
   const activeMap =
     initialMaps.find((m) => m.id === selectedMapId) ?? initialMaps[0] ?? null;
 
-  const mapListings = filteredListings.filter(
+  const mapListings = confirmedLoans.filter(
     (item) =>
       activeMap &&
       item.mapId === activeMap.id &&
@@ -167,7 +155,7 @@ export function GarageBoard({
     mapListings[0] ??
     null;
 
-  async function handleConfirmOffer(
+  async function handleConfirmAccept(
     target: OfferGarageSpotTarget,
     pin: { mapId: string | null; pinX: number | null; pinY: number | null },
   ) {
@@ -177,12 +165,10 @@ export function GarageBoard({
     setFeedback(null);
 
     try {
-      const response = await fetch("/api/reservations", {
+      const response = await fetch(`/api/garage-listings/${target.id}/accept`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          targetType: "GARAGE",
-          targetId: target.id,
           mapId: pin.mapId,
           pinX: pin.pinX,
           pinY: pin.pinY,
@@ -190,11 +176,11 @@ export function GarageBoard({
       });
 
       const body = (await response.json().catch(() => ({}))) as {
-        reservation?: ReservationDetailDto;
+        listing?: GarageListingDto;
         error?: { message?: string };
       };
 
-      if (!response.ok) {
+      if (!response.ok || !body.listing) {
         setOfferError(
           body.error?.message ?? "Não foi possível aceitar este pedido.",
         );
@@ -203,90 +189,91 @@ export function GarageBoard({
 
       setOfferTarget(null);
       setFeedback(
-        `Você ofereceu sua vaga para "${target.title}". Combine os detalhes pelo WhatsApp!`,
+        `Você emprestou sua vaga para ${target.requesterName}. Combine os detalhes pelo WhatsApp!`,
       );
       emitNotificationsUpdated();
       await refreshListings();
     } catch {
-      setOfferError("Erro de conexão ao oferecer vaga.");
+      setOfferError("Erro de conexão ao aceitar empréstimo.");
     } finally {
       setBusyId(null);
     }
   }
 
-  async function handleReservationAction(
-    listing: GarageListingDto,
-    reservationId: string,
-    action: "CONFIRM" | "CANCEL",
-    completeListing = false,
-  ) {
+  async function handleCancelLoan(listing: GarageListingDto) {
     setBusyId(listing.id);
     setErrorMessage(null);
     setFeedback(null);
 
     try {
-      const response = await fetch(`/api/reservations/${reservationId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action, completeListing }),
-      });
+      const response = await fetch(
+        `/api/garage-listings/${listing.id}/cancel`,
+        {
+          method: "POST",
+        },
+      );
 
       const body = (await response.json().catch(() => ({}))) as {
-        reservation?: ReservationDetailDto;
+        listing?: GarageListingDto;
         error?: { message?: string };
       };
 
-      if (!response.ok || !body.reservation) {
+      if (!response.ok || !body.listing) {
         setErrorMessage(
-          body.error?.message ?? "Não foi possível atualizar o empréstimo.",
+          body.error?.message ?? "Não foi possível cancelar o empréstimo.",
         );
         return;
       }
 
       setConfirmCancelId(null);
-      if (action === "CANCEL") {
-        setFeedback(
-          listing.authorId === currentUserId
-            ? `Oferta recusada. "${listing.title}" voltou a ficar em aberto.`
-            : `Empréstimo cancelado. ${listing.author.firstName} recebeu um aviso.`,
-        );
-      } else if (completeListing) {
-        setFeedback(`Empréstimo "${listing.title}" concluído.`);
-      } else {
-        setFeedback(
-          `Empréstimo confirmado com ${listing.activeOffer?.lenderFirstName ?? "o vizinho"}!`,
-        );
-      }
+      setFeedback(
+        listing.requesterId === currentUserId
+          ? `Empréstimo cancelado. "${listing.title}" voltou a ficar em aberto.`
+          : `Empréstimo cancelado. ${listing.requester.firstName} recebeu um aviso.`,
+      );
       emitNotificationsUpdated();
       await refreshListings();
     } catch {
-      setErrorMessage("Erro de conexão ao atualizar empréstimo.");
+      setErrorMessage("Erro de conexão ao cancelar empréstimo.");
     } finally {
       setBusyId(null);
     }
   }
 
-  async function handleCloseOwnRequest(listing: GarageListingDto) {
+  async function handleCompleteLoan(listing: GarageListingDto) {
     setBusyId(listing.id);
     setErrorMessage(null);
     setFeedback(null);
 
     try {
-      const response = await fetch(`/api/garage-listings/${listing.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: "CLOSED" }),
-      });
+      const response = await fetch(
+        `/api/garage-listings/${listing.id}/complete`,
+        {
+          method: "POST",
+        },
+      );
 
-      if (!response.ok) {
-        setErrorMessage("Não foi possível encerrar este pedido.");
+      const body = (await response.json().catch(() => ({}))) as {
+        listing?: GarageListingDto;
+        error?: { message?: string };
+      };
+
+      if (!response.ok || !body.listing) {
+        setErrorMessage(
+          body.error?.message ?? "Não foi possível concluir este pedido.",
+        );
         return;
       }
 
-      setFeedback(`Pedido "${listing.title}" encerrado.`);
+      setFeedback(
+        listing.status === "OPEN"
+          ? `Pedido "${listing.title}" encerrado.`
+          : `Empréstimo "${listing.title}" concluído.`,
+      );
+      emitNotificationsUpdated();
       await refreshListings();
     } catch {
-      setErrorMessage("Erro de conexão ao encerrar pedido.");
+      setErrorMessage("Erro de conexão ao concluir pedido.");
     } finally {
       setBusyId(null);
     }
@@ -323,36 +310,24 @@ export function GarageBoard({
     );
   }
 
-  function renderListingCard(listing: GarageListingDto) {
-    const isOwner = listing.authorId === currentUserId;
-    const offer = listing.activeOffer ?? null;
-    const isLender = Boolean(offer && offer.lenderId === currentUserId);
+  function renderConfirmedCard(listing: GarageListingDto) {
+    const isRequester = listing.requesterId === currentUserId;
+    const isLender = listing.lenderId === currentUserId;
+    const lender = listing.lender;
     const isBusy = busyId === listing.id;
     const isConfirmingCancel = confirmCancelId === listing.id;
 
+    if (!isRequester && !isLender) {
+      return null;
+    }
+
+    const otherParticipant = isRequester ? lender : listing.requester;
+
     return (
-      <div
-        className={`space-y-3 rounded-2xl border bg-white p-4 shadow-2xs ${
-          listing.status === "RESERVED" && offer
-            ? "border-emerald-300"
-            : "border-slate-200"
-        }`}
-      >
+      <div className="space-y-3 rounded-2xl border border-emerald-300 bg-white p-4 shadow-2xs">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span
-            className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-              listing.status === "AVAILABLE"
-                ? "bg-teal-50 text-teal-800"
-                : offer?.status === "CONFIRMED"
-                  ? "bg-emerald-600 text-white"
-                  : "bg-emerald-100 text-emerald-900"
-            }`}
-          >
-            {listing.status === "AVAILABLE"
-              ? "Aguardando vaga"
-              : offer?.status === "CONFIRMED"
-                ? "Empréstimo confirmado"
-                : "Vaga oferecida"}
+          <span className="rounded-full bg-emerald-600 px-2.5 py-0.5 text-[11px] font-semibold text-white">
+            {isRequester ? "Pedido confirmado" : "Você emprestou sua vaga"}
           </span>
 
           {listing.floorName ? (
@@ -377,203 +352,151 @@ export function GarageBoard({
           ) : null}
         </div>
 
-        <div className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-600">
-          <span>
-            Pedido por{" "}
-            <strong className="text-slate-900">
-              {listing.author.firstName}
-            </strong>{" "}
-            ({listing.author.block} • {listing.author.unit})
-          </span>
-          <span className="font-mono text-[11px] text-slate-500">
-            {listing.author.whatsappMasked}
-          </span>
-        </div>
-
-        {isOwner ? (
-          offer ? (
-            <div className="space-y-2.5 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3">
-              <div className="space-y-0.5">
-                <p className="text-xs font-bold text-emerald-950">
-                  Vaga oferecida por {offer.lenderFirstName} (
-                  {offer.lenderBlock} • {offer.lenderUnit})
-                </p>
-                <p className="text-[11px] text-emerald-800">
-                  {offer.status === "CONFIRMED"
-                    ? "Empréstimo confirmado. Combine os detalhes pelo WhatsApp."
-                    : "Toque em Confirmar ou combine os detalhes direto pelo WhatsApp."}
-                </p>
-              </div>
-
-              {renderMapButton(listing)}
-
-              <button
-                type="button"
-                onClick={() =>
-                  setContactTarget({
-                    targetType: "RESERVATION",
-                    targetId: offer.reservationId,
-                    title: listing.title,
-                    authorFirstName: offer.lenderFirstName,
-                    block: offer.lenderBlock,
-                    unit: offer.lenderUnit,
-                    whatsappMasked: offer.lenderWhatsappMasked,
-                  })
-                }
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-3 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-700"
-              >
-                <MessageCircle className="h-4 w-4" aria-hidden="true" />
-                <span>Falar com {offer.lenderFirstName} no WhatsApp</span>
-              </button>
-
-              <div className="flex flex-wrap gap-1.5">
-                {offer.status === "PENDING_OWNER" ? (
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() =>
-                      void handleReservationAction(
-                        listing,
-                        offer.reservationId,
-                        "CONFIRM",
-                        false,
-                      )
-                    }
-                    className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-teal-700 px-3 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60"
-                  >
-                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Confirmar</span>
-                  </button>
-                ) : null}
-
-                <button
-                  type="button"
-                  disabled={isBusy}
-                  onClick={() =>
-                    void handleReservationAction(
-                      listing,
-                      offer.reservationId,
-                      "CONFIRM",
-                      true,
-                    )
-                  }
-                  className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl border border-teal-200 bg-white px-3 py-2 text-xs font-semibold text-teal-800 hover:bg-teal-50 disabled:opacity-60"
-                >
-                  <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Concluir</span>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={isBusy}
-                  onClick={() =>
-                    void handleReservationAction(
-                      listing,
-                      offer.reservationId,
-                      "CANCEL",
-                    )
-                  }
-                  className="inline-flex items-center justify-center gap-1 rounded-xl border border-rose-200 bg-white px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-60"
-                >
-                  <X className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Recusar</span>
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-2">
-              <p className="rounded-xl bg-slate-50 px-3 py-2 text-center text-xs font-medium text-slate-600">
-                Aguardando algum vizinho oferecer uma vaga...
-              </p>
-              <button
-                type="button"
-                disabled={isBusy}
-                onClick={() => void handleCloseOwnRequest(listing)}
-                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-60"
-              >
-                Encerrar pedido
-              </button>
-            </div>
-          )
-        ) : isLender && offer ? (
-          <div className="space-y-2.5 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3">
+        <div className="space-y-2.5 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3">
+          {otherParticipant ? (
             <div className="space-y-0.5">
               <p className="text-xs font-bold text-emerald-950">
-                Você ofereceu sua vaga para {listing.author.firstName} (
-                {listing.author.block} • {listing.author.unit})
+                {isRequester
+                  ? `Vaga emprestada por ${otherParticipant.firstName} (${otherParticipant.block} • ${otherParticipant.unit})`
+                  : `Emprestada para ${otherParticipant.firstName} (${otherParticipant.block} • ${otherParticipant.unit})`}
               </p>
               <p className="text-[11px] text-emerald-800">
-                {offer.status === "CONFIRMED"
-                  ? "Confirmado pelo vizinho! Combine os detalhes pelo WhatsApp."
-                  : "Aguardando confirmação ou contato pelo WhatsApp."}
+                Empréstimo confirmado. Combine os detalhes pelo WhatsApp.
               </p>
             </div>
+          ) : null}
 
-            {renderMapButton(listing)}
+          {renderMapButton(listing)}
 
+          {otherParticipant ? (
             <button
               type="button"
               onClick={() =>
                 setContactTarget({
-                  targetType: "RESERVATION",
-                  targetId: offer.reservationId,
+                  targetType: "GARAGE",
+                  targetId: listing.id,
                   title: listing.title,
-                  authorFirstName: listing.author.firstName,
-                  block: listing.author.block,
-                  unit: listing.author.unit,
-                  whatsappMasked: listing.author.whatsappMasked,
+                  authorFirstName: otherParticipant.firstName,
+                  block: otherParticipant.block,
+                  unit: otherParticipant.unit,
+                  whatsappMasked: otherParticipant.whatsappMasked,
                 })
               }
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-3 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-700"
             >
               <MessageCircle className="h-4 w-4" aria-hidden="true" />
-              <span>Falar com {listing.author.firstName} no WhatsApp</span>
+              <span>Falar com {otherParticipant.firstName} no WhatsApp</span>
             </button>
+          ) : null}
 
-            {isConfirmingCancel ? (
-              <div className="space-y-2 rounded-xl border border-rose-200 bg-white p-2.5">
-                <p className="text-center text-[11px] font-medium text-rose-800">
-                  Ao cancelar, {listing.author.firstName} será avisado de que a
-                  vaga não está mais reservada.
-                </p>
-                <div className="flex gap-1.5">
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() =>
-                      void handleReservationAction(
-                        listing,
-                        offer.reservationId,
-                        "CANCEL",
-                      )
-                    }
-                    className="flex-1 rounded-lg bg-rose-600 px-2.5 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-60"
-                  >
-                    {isBusy ? "Cancelando..." : "Confirmar cancelamento"}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => setConfirmCancelId(null)}
-                    className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
-                  >
-                    Manter
-                  </button>
-                </div>
+          {isConfirmingCancel ? (
+            <div className="space-y-2 rounded-xl border border-rose-200 bg-white p-2.5">
+              <p className="text-center text-[11px] font-medium text-rose-800">
+                {isLender
+                  ? `Ao cancelar, ${listing.requester.firstName} será avisado e o pedido voltará a ficar em aberto.`
+                  : `Ao cancelar, ${otherParticipant?.firstName ?? "o vizinho"} será avisado e o pedido voltará a ficar em aberto.`}
+              </p>
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => void handleCancelLoan(listing)}
+                  className="flex-1 rounded-lg bg-rose-600 px-2.5 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-60"
+                >
+                  {isBusy ? "Cancelando..." : "Confirmar cancelamento"}
+                </button>
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => setConfirmCancelId(null)}
+                  className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                >
+                  Manter
+                </button>
               </div>
-            ) : (
+            </div>
+          ) : (
+            <div className="flex gap-1.5">
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => void handleCompleteLoan(listing)}
+                className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl border border-teal-200 bg-white px-3 py-2 text-xs font-semibold text-teal-800 hover:bg-teal-50 disabled:opacity-60"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Concluir</span>
+              </button>
               <button
                 type="button"
                 disabled={isBusy}
                 onClick={() => setConfirmCancelId(listing.id)}
-                className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-white px-3 py-2 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-50 disabled:opacity-60"
+                className="inline-flex items-center justify-center gap-1 rounded-xl border border-rose-200 bg-white px-3 py-2 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-50 disabled:opacity-60"
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Cancelar empréstimo</span>
+                <span>Cancelar</span>
               </button>
-            )}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  function renderOpenCard(listing: GarageListingDto) {
+    const isRequester = listing.requesterId === currentUserId;
+    const isBusy = busyId === listing.id;
+
+    return (
+      <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="rounded-full bg-teal-50 px-2.5 py-0.5 text-[11px] font-semibold text-teal-800">
+            {isRequester ? "Seu pedido" : "Em aberto"}
+          </span>
+        </div>
+
+        <div className="space-y-1.5">
+          <h2 className="text-base font-bold text-slate-900">
+            {listing.title}
+          </h2>
+          <p className="flex items-center gap-1.5 text-xs font-semibold text-teal-800">
+            <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>{listing.availabilityText}</span>
+          </p>
+          {listing.notes ? (
+            <p className="text-sm leading-relaxed text-slate-600">
+              {listing.notes}
+            </p>
+          ) : null}
+        </div>
+
+        <div className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-600">
+          <span>
+            Pedido por{" "}
+            <strong className="text-slate-900">
+              {listing.requester.firstName}
+            </strong>{" "}
+            ({listing.requester.block} • {listing.requester.unit})
+          </span>
+          <span className="font-mono text-[11px] text-slate-500">
+            {listing.requester.whatsappMasked}
+          </span>
+        </div>
+
+        {isRequester ? (
+          <div className="space-y-2">
+            <p className="rounded-xl bg-slate-50 px-3 py-2 text-center text-xs font-medium text-slate-600">
+              Aguardando algum vizinho aceitar emprestar uma vaga...
+            </p>
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => void handleCompleteLoan(listing)}
+              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-60"
+            >
+              Encerrar pedido
+            </button>
           </div>
-        ) : listing.status === "AVAILABLE" ? (
+        ) : (
           <div className="space-y-2">
             <button
               type="button"
@@ -584,8 +507,8 @@ export function GarageBoard({
                   id: listing.id,
                   title: listing.title,
                   availabilityText: listing.availabilityText,
-                  requesterName: listing.author.firstName,
-                  requesterUnit: `${listing.author.block} • ${listing.author.unit}`,
+                  requesterName: listing.requester.firstName,
+                  requesterUnit: `${listing.requester.block} • ${listing.requester.unit}`,
                 });
               }}
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-teal-800 disabled:opacity-60"
@@ -601,10 +524,10 @@ export function GarageBoard({
                   targetType: "GARAGE",
                   targetId: listing.id,
                   title: listing.title,
-                  authorFirstName: listing.author.firstName,
-                  block: listing.author.block,
-                  unit: listing.author.unit,
-                  whatsappMasked: listing.author.whatsappMasked,
+                  authorFirstName: listing.requester.firstName,
+                  block: listing.requester.block,
+                  unit: listing.requester.unit,
+                  whatsappMasked: listing.requester.whatsappMasked,
                 })
               }
               className="flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100"
@@ -612,15 +535,6 @@ export function GarageBoard({
               <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Tirar dúvida no WhatsApp</span>
             </button>
-          </div>
-        ) : (
-          <div className="space-y-2">
-            {renderMapButton(listing)}
-            <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-center text-xs font-semibold text-slate-600">
-              {offer
-                ? `Vaga já oferecida por ${offer.lenderFirstName} (${offer.lenderBlock} • ${offer.lenderUnit})`
-                : "Outro morador já ofereceu uma vaga"}
-            </div>
           </div>
         )}
       </div>
@@ -674,29 +588,6 @@ export function GarageBoard({
           <MapIcon className="h-4 w-4" aria-hidden="true" />
           <span>Planta</span>
         </button>
-      </div>
-
-      <div
-        role="tablist"
-        aria-label="Filtrar pedidos"
-        className="flex gap-1.5 overflow-x-auto pb-1"
-      >
-        {FILTER_TABS.map((tab) => (
-          <button
-            key={tab.key}
-            type="button"
-            role="tab"
-            aria-selected={statusFilter === tab.key}
-            onClick={() => setStatusFilter(tab.key)}
-            className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
-              statusFilter === tab.key
-                ? "bg-teal-700 text-white"
-                : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
       </div>
 
       {feedback ? (
@@ -766,32 +657,60 @@ export function GarageBoard({
             />
 
             {selectedPinListing ? (
-              renderListingCard(selectedPinListing)
+              renderConfirmedCard(selectedPinListing)
             ) : (
               <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-5 text-center text-xs text-slate-500">
-                Nenhuma vaga emprestada marcada na planta de{" "}
+                Nenhuma vaga emprestada para você marcada na planta de{" "}
                 {activeMap.floorName}.
               </p>
             )}
           </div>
         )
-      ) : filteredListings.length === 0 ? (
-        <div className="space-y-2 rounded-2xl border border-dashed border-slate-200 bg-slate-50 px-4 py-10 text-center">
-          <Car className="mx-auto h-7 w-7 text-slate-400" aria-hidden="true" />
-          <p className="text-sm font-semibold text-slate-700">
-            Nenhum pedido de vaga no momento
-          </p>
-          <p className="text-xs text-slate-500">
-            Precisa de uma vaga emprestada? Toque em &ldquo;Pedir vaga&rdquo;
-            acima.
-          </p>
-        </div>
       ) : (
-        <ul className="space-y-3">
-          {filteredListings.map((listing) => (
-            <li key={listing.id}>{renderListingCard(listing)}</li>
-          ))}
-        </ul>
+        <div className="space-y-5">
+          {confirmedLoans.length > 0 ? (
+            <section className="space-y-2.5">
+              <h2 className="text-xs font-semibold uppercase tracking-wide text-emerald-800">
+                Meus empréstimos confirmados ({confirmedLoans.length})
+              </h2>
+              <ul className="space-y-3">
+                {confirmedLoans.map((listing) => (
+                  <li key={listing.id}>{renderConfirmedCard(listing)}</li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+
+          <section className="space-y-2.5">
+            {confirmedLoans.length > 0 ? (
+              <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Solicitações em aberto ({openRequests.length})
+              </h2>
+            ) : null}
+
+            {openRequests.length === 0 ? (
+              <div className="space-y-2 rounded-2xl border border-dashed border-slate-200 bg-slate-50 px-4 py-10 text-center">
+                <Car
+                  className="mx-auto h-7 w-7 text-slate-400"
+                  aria-hidden="true"
+                />
+                <p className="text-sm font-semibold text-slate-700">
+                  Nenhum pedido de vaga em aberto no momento
+                </p>
+                <p className="text-xs text-slate-500">
+                  Precisa de uma vaga emprestada? Toque em &ldquo;Pedir
+                  vaga&rdquo; acima.
+                </p>
+              </div>
+            ) : (
+              <ul className="space-y-3">
+                {openRequests.map((listing) => (
+                  <li key={listing.id}>{renderOpenCard(listing)}</li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
       )}
 
       <CreateGarageListingDialog
@@ -818,7 +737,7 @@ export function GarageBoard({
         }}
         onConfirm={(pin) => {
           if (offerTarget) {
-            void handleConfirmOffer(offerTarget, pin);
+            void handleConfirmAccept(offerTarget, pin);
           }
         }}
       />

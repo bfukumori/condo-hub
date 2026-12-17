@@ -1,14 +1,11 @@
-import type {
-  GarageListingType,
-  ListingStatus,
-  PrismaClient,
-} from "@/generated/prisma/client";
+import type { GarageLoanStatus, PrismaClient } from "@/generated/prisma/client";
 import { getPrismaClient } from "@/shared/db/prisma";
+import { AppError } from "@/shared/http/errors";
 import type {
-  GarageActiveOfferDto,
-  GarageAuthorDto,
+  CancelledGarageLoanResult,
   GarageListingDto,
   GarageMapDto,
+  GarageParticipantDto,
 } from "./schema";
 
 export interface GarageRepository {
@@ -28,62 +25,68 @@ export interface GarageRepository {
   }): Promise<boolean>;
   createListing(input: {
     condominiumId: string;
-    authorId: string;
-    mapId: string | null;
-    type: GarageListingType;
+    requesterId: string;
     title: string;
-    priceCents: number | null;
     availabilityText: string;
     notes: string | null;
-    pinX: number | null;
-    pinY: number | null;
   }): Promise<GarageListingDto>;
-  listActiveListingsByCondominium(params: {
+  listVisibleBoardLoans(params: {
     condominiumId: string;
-    type?: GarageListingType;
+    viewerUserId: string;
     mapId?: string;
   }): Promise<GarageListingDto[]>;
-  listByAuthorInCondominium(params: {
+  listLoansByParticipant(params: {
     condominiumId: string;
-    authorId: string;
+    userId: string;
   }): Promise<GarageListingDto[]>;
   findListingByIdInCondominium(params: {
     id: string;
     condominiumId: string;
   }): Promise<GarageListingDto | null>;
-  updateListingStatusByAuthorInCondominium(params: {
+  updateOpenListingByRequester(params: {
     id: string;
     condominiumId: string;
-    authorId: string;
-    status: ListingStatus;
-  }): Promise<GarageListingDto | null>;
-  updateListingByAuthorInCondominium(params: {
-    id: string;
-    condominiumId: string;
-    authorId: string;
+    requesterId: string;
     data: {
       title?: string;
-      priceCents?: number | null;
       availabilityText?: string;
       notes?: string | null;
-      status?: ListingStatus;
     };
   }): Promise<GarageListingDto | null>;
+  acceptLoanAtomically(params: {
+    id: string;
+    condominiumId: string;
+    lenderId: string;
+    now: Date;
+    mapId: string | null;
+    pinX: number | null;
+    pinY: number | null;
+  }): Promise<GarageListingDto>;
+  cancelAcceptedLoanAtomically(params: {
+    id: string;
+    condominiumId: string;
+    actorUserId: string;
+  }): Promise<CancelledGarageLoanResult>;
+  completeLoanAtomically(params: {
+    id: string;
+    condominiumId: string;
+    actorUserId: string;
+  }): Promise<GarageListingDto>;
 }
 
 interface RawGarageListingRow {
   id: string;
   condominiumId: string;
-  authorId: string;
+  requesterId: string;
+  lenderId: string | null;
   mapId: string | null;
-  type: GarageListingType;
   title: string;
-  priceCents: number | null;
   availabilityText: string;
   notes: string | null;
   pinX: number | null;
   pinY: number | null;
-  status: ListingStatus;
+  status: GarageLoanStatus;
+  acceptedAt: Date | null;
   createdAt: Date;
   map: { floorName: string } | null;
 }
@@ -93,9 +96,9 @@ function extractFirstName(fullName: string): string {
   return first && first.length > 0 ? first : "Morador";
 }
 
-function fallbackAuthor(authorId: string): GarageAuthorDto {
+function fallbackParticipant(userId: string): GarageParticipantDto {
   return {
-    id: authorId,
+    id: userId,
     firstName: "Morador",
     block: "-",
     unit: "-",
@@ -105,93 +108,40 @@ function fallbackAuthor(authorId: string): GarageAuthorDto {
 
 function mapListingDto(
   row: RawGarageListingRow,
-  authors: Map<string, GarageAuthorDto>,
-  activeOffers: Map<string, GarageActiveOfferDto> = new Map(),
+  participants: Map<string, GarageParticipantDto>,
 ): GarageListingDto {
   return {
     id: row.id,
     condominiumId: row.condominiumId,
-    authorId: row.authorId,
+    requesterId: row.requesterId,
+    lenderId: row.lenderId,
     mapId: row.mapId,
     floorName: row.map?.floorName ?? null,
-    type: row.type,
     title: row.title,
-    priceCents: row.priceCents,
     availabilityText: row.availabilityText,
     notes: row.notes,
     pinX: row.pinX,
     pinY: row.pinY,
     status: row.status,
+    acceptedAt: row.acceptedAt ? row.acceptedAt.toISOString() : null,
     createdAt: row.createdAt.toISOString(),
-    author: authors.get(row.authorId) ?? fallbackAuthor(row.authorId),
-    activeOffer: activeOffers.get(row.id) ?? null,
+    requester:
+      participants.get(row.requesterId) ?? fallbackParticipant(row.requesterId),
+    lender: row.lenderId
+      ? (participants.get(row.lenderId) ?? fallbackParticipant(row.lenderId))
+      : null,
   };
 }
 
-async function loadActiveOffersMap(
+async function loadParticipantsMap(
   prisma: PrismaClient,
   condominiumId: string,
-  listingIds: string[],
-): Promise<Map<string, GarageActiveOfferDto>> {
-  const uniqueIds = Array.from(new Set(listingIds));
-  const map = new Map<string, GarageActiveOfferDto>();
-  if (uniqueIds.length === 0) {
-    return map;
-  }
-
-  const reservations = await prisma.reservation.findMany({
-    where: {
-      condominiumId,
-      targetType: "GARAGE",
-      targetId: { in: uniqueIds },
-      status: { not: "CANCELLED" },
-    },
-    orderBy: { createdAt: "desc" },
-    select: {
-      id: true,
-      targetId: true,
-      requesterId: true,
-      status: true,
-    },
-  });
-
-  if (reservations.length === 0) {
-    return map;
-  }
-
-  const lenders = await loadAuthorsMap(
-    prisma,
-    condominiumId,
-    reservations.map((r) => r.requesterId),
+  userIds: Array<string | null | undefined>,
+): Promise<Map<string, GarageParticipantDto>> {
+  const uniqueIds = Array.from(
+    new Set(userIds.filter((id): id is string => Boolean(id))),
   );
-
-  for (const res of reservations) {
-    if (map.has(res.targetId)) {
-      continue;
-    }
-    const lender =
-      lenders.get(res.requesterId) ?? fallbackAuthor(res.requesterId);
-    map.set(res.targetId, {
-      reservationId: res.id,
-      status: res.status,
-      lenderId: res.requesterId,
-      lenderFirstName: lender.firstName,
-      lenderBlock: lender.block,
-      lenderUnit: lender.unit,
-      lenderWhatsappMasked: lender.whatsappMasked,
-    });
-  }
-
-  return map;
-}
-
-async function loadAuthorsMap(
-  prisma: PrismaClient,
-  condominiumId: string,
-  authorIds: string[],
-): Promise<Map<string, GarageAuthorDto>> {
-  const uniqueIds = Array.from(new Set(authorIds));
-  const map = new Map<string, GarageAuthorDto>();
+  const map = new Map<string, GarageParticipantDto>();
   if (uniqueIds.length === 0) {
     return map;
   }
@@ -308,72 +258,64 @@ export function createGarageRepository(db?: PrismaClient): GarageRepository {
       const created = await prisma.garageListing.create({
         data: {
           condominiumId: input.condominiumId,
-          authorId: input.authorId,
-          mapId: input.mapId,
-          type: input.type,
+          requesterId: input.requesterId,
           title: input.title,
-          priceCents: input.priceCents,
           availabilityText: input.availabilityText,
           notes: input.notes,
-          pinX: input.pinX,
-          pinY: input.pinY,
-          status: "AVAILABLE",
+          status: "OPEN",
         },
         include: listingInclude,
       });
 
-      const authors = await loadAuthorsMap(prisma, input.condominiumId, [
-        created.authorId,
-      ]);
-      return mapListingDto(created, authors);
+      const participants = await loadParticipantsMap(
+        prisma,
+        input.condominiumId,
+        [created.requesterId],
+      );
+      return mapListingDto(created, participants);
     },
 
-    async listActiveListingsByCondominium({ condominiumId, type, mapId }) {
+    async listVisibleBoardLoans({ condominiumId, viewerUserId, mapId }) {
       const rows = await prisma.garageListing.findMany({
         where: {
           condominiumId,
-          status: { not: "CLOSED" },
-          ...(type ? { type } : {}),
           ...(mapId ? { mapId } : {}),
-        },
-        orderBy: [{ status: "asc" }, { createdAt: "desc" }],
-        include: listingInclude,
-      });
-
-      const [authors, activeOffers] = await Promise.all([
-        loadAuthorsMap(
-          prisma,
-          condominiumId,
-          rows.map((r) => r.authorId),
-        ),
-        loadActiveOffersMap(
-          prisma,
-          condominiumId,
-          rows.map((r) => r.id),
-        ),
-      ]);
-      return rows.map((row) => mapListingDto(row, authors, activeOffers));
-    },
-
-    async listByAuthorInCondominium({ condominiumId, authorId }) {
-      const rows = await prisma.garageListing.findMany({
-        where: {
-          condominiumId,
-          authorId,
+          OR: [
+            { status: "OPEN" },
+            {
+              status: "ACCEPTED",
+              OR: [{ requesterId: viewerUserId }, { lenderId: viewerUserId }],
+            },
+          ],
         },
         orderBy: { createdAt: "desc" },
         include: listingInclude,
       });
 
-      const [authors, activeOffers] = await Promise.all([
-        loadAuthorsMap(prisma, condominiumId, [authorId]),
-        loadActiveOffersMap(
-          prisma,
+      const participants = await loadParticipantsMap(
+        prisma,
+        condominiumId,
+        rows.flatMap((r) => [r.requesterId, r.lenderId]),
+      );
+      return rows.map((row) => mapListingDto(row, participants));
+    },
+
+    async listLoansByParticipant({ condominiumId, userId }) {
+      const rows = await prisma.garageListing.findMany({
+        where: {
           condominiumId,
-          rows.map((r) => r.id),
-        ),
-      ]);
-      return rows.map((row) => mapListingDto(row, authors, activeOffers));
+          OR: [{ requesterId: userId }, { lenderId: userId }],
+        },
+        orderBy: { createdAt: "desc" },
+        include: listingInclude,
+      });
+
+      const participants = await loadParticipantsMap(
+        prisma,
+        condominiumId,
+        rows.flatMap((r) => [r.requesterId, r.lenderId]),
+      );
+      return rows.map((row) => mapListingDto(row, participants));
     },
 
     async findListingByIdInCondominium({ id, condominiumId }) {
@@ -385,58 +327,25 @@ export function createGarageRepository(db?: PrismaClient): GarageRepository {
         return null;
       }
 
-      const [authors, activeOffers] = await Promise.all([
-        loadAuthorsMap(prisma, condominiumId, [row.authorId]),
-        loadActiveOffersMap(prisma, condominiumId, [row.id]),
+      const participants = await loadParticipantsMap(prisma, condominiumId, [
+        row.requesterId,
+        row.lenderId,
       ]);
-      return mapListingDto(row, authors, activeOffers);
+      return mapListingDto(row, participants);
     },
 
-    async updateListingStatusByAuthorInCondominium({
+    async updateOpenListingByRequester({
       id,
       condominiumId,
-      authorId,
-      status,
-    }) {
-      const updated = await prisma.garageListing.updateMany({
-        where: {
-          id,
-          condominiumId,
-          authorId,
-        },
-        data: { status },
-      });
-
-      if (updated.count === 0) {
-        return null;
-      }
-
-      const refreshed = await prisma.garageListing.findFirst({
-        where: { id, condominiumId },
-        include: listingInclude,
-      });
-      if (!refreshed) {
-        return null;
-      }
-
-      const [authors, activeOffers] = await Promise.all([
-        loadAuthorsMap(prisma, condominiumId, [refreshed.authorId]),
-        loadActiveOffersMap(prisma, condominiumId, [refreshed.id]),
-      ]);
-      return mapListingDto(refreshed, authors, activeOffers);
-    },
-
-    async updateListingByAuthorInCondominium({
-      id,
-      condominiumId,
-      authorId,
+      requesterId,
       data,
     }) {
       const updated = await prisma.garageListing.updateMany({
         where: {
           id,
           condominiumId,
-          authorId,
+          requesterId,
+          status: "OPEN",
         },
         data,
       });
@@ -453,11 +362,312 @@ export function createGarageRepository(db?: PrismaClient): GarageRepository {
         return null;
       }
 
-      const [authors, activeOffers] = await Promise.all([
-        loadAuthorsMap(prisma, condominiumId, [refreshed.authorId]),
-        loadActiveOffersMap(prisma, condominiumId, [refreshed.id]),
+      const participants = await loadParticipantsMap(prisma, condominiumId, [
+        refreshed.requesterId,
+        refreshed.lenderId,
       ]);
-      return mapListingDto(refreshed, authors, activeOffers);
+      return mapListingDto(refreshed, participants);
+    },
+
+    async acceptLoanAtomically({
+      id,
+      condominiumId,
+      lenderId,
+      now,
+      mapId,
+      pinX,
+      pinY,
+    }) {
+      const refreshed = await prisma.$transaction(async (tx) => {
+        const listing = await tx.garageListing.findFirst({
+          where: { id, condominiumId },
+          select: {
+            id: true,
+            requesterId: true,
+            status: true,
+          },
+        });
+
+        if (!listing) {
+          throw new AppError(
+            "GARAGE_LISTING_NOT_FOUND",
+            404,
+            "Pedido de vaga não encontrado.",
+          );
+        }
+
+        if (listing.requesterId === lenderId) {
+          throw new AppError(
+            "CANNOT_ACCEPT_OWN_REQUEST",
+            400,
+            "Você não pode aceitar a própria solicitação.",
+          );
+        }
+
+        if (listing.status !== "OPEN") {
+          throw new AppError(
+            "ITEM_NOT_AVAILABLE",
+            409,
+            "Este pedido já foi atendido ou encerrado.",
+          );
+        }
+
+        let targetMapId: string | null = null;
+        let targetPinX: number | null = null;
+        let targetPinY: number | null = null;
+
+        if (
+          mapId &&
+          pinX !== undefined &&
+          pinX !== null &&
+          pinY !== undefined &&
+          pinY !== null
+        ) {
+          const garageMap = await tx.garageMap.findFirst({
+            where: { id: mapId, condominiumId },
+            select: { id: true },
+          });
+          if (!garageMap) {
+            throw new AppError(
+              "GARAGE_MAP_NOT_FOUND",
+              404,
+              "Planta de pavimento não encontrada neste condomínio.",
+            );
+          }
+          targetMapId = garageMap.id;
+          targetPinX = pinX;
+          targetPinY = pinY;
+        }
+
+        const updated = await tx.garageListing.updateMany({
+          where: {
+            id,
+            condominiumId,
+            status: "OPEN",
+            lenderId: null,
+          },
+          data: {
+            status: "ACCEPTED",
+            lenderId,
+            acceptedAt: now,
+            mapId: targetMapId,
+            pinX: targetPinX,
+            pinY: targetPinY,
+          },
+        });
+
+        if (updated.count === 0) {
+          throw new AppError(
+            "ITEM_NOT_AVAILABLE",
+            409,
+            "Este pedido acabou de ser atendido por outro morador.",
+          );
+        }
+
+        return tx.garageListing.findFirst({
+          where: { id, condominiumId },
+          include: listingInclude,
+        });
+      });
+
+      if (!refreshed) {
+        throw new AppError(
+          "GARAGE_LISTING_NOT_FOUND",
+          404,
+          "Pedido de vaga não encontrado.",
+        );
+      }
+
+      const participants = await loadParticipantsMap(prisma, condominiumId, [
+        refreshed.requesterId,
+        refreshed.lenderId,
+      ]);
+      return mapListingDto(refreshed, participants);
+    },
+
+    async cancelAcceptedLoanAtomically({ id, condominiumId, actorUserId }) {
+      const { refreshed, previousLenderId } = await prisma.$transaction(
+        async (tx) => {
+          const listing = await tx.garageListing.findFirst({
+            where: { id, condominiumId },
+            select: {
+              id: true,
+              requesterId: true,
+              lenderId: true,
+              status: true,
+            },
+          });
+
+          if (!listing) {
+            throw new AppError(
+              "GARAGE_LISTING_NOT_FOUND",
+              404,
+              "Pedido de vaga não encontrado.",
+            );
+          }
+
+          const isRequester = listing.requesterId === actorUserId;
+          const isLender = listing.lenderId === actorUserId;
+          if (!isRequester && !isLender) {
+            throw new AppError(
+              "FORBIDDEN",
+              403,
+              "Você não tem permissão para cancelar este empréstimo.",
+            );
+          }
+
+          if (listing.status !== "ACCEPTED" || !listing.lenderId) {
+            throw new AppError(
+              "LOAN_NOT_ACCEPTED",
+              409,
+              "Apenas empréstimos aceitos podem ser cancelados.",
+            );
+          }
+
+          const prevLenderId = listing.lenderId;
+
+          const updated = await tx.garageListing.updateMany({
+            where: {
+              id,
+              condominiumId,
+              status: "ACCEPTED",
+              lenderId: prevLenderId,
+            },
+            data: {
+              status: "OPEN",
+              lenderId: null,
+              acceptedAt: null,
+              mapId: null,
+              pinX: null,
+              pinY: null,
+            },
+          });
+
+          if (updated.count === 0) {
+            throw new AppError(
+              "LOAN_NOT_ACCEPTED",
+              409,
+              "Este empréstimo não está mais ativo para cancelamento.",
+            );
+          }
+
+          const row = await tx.garageListing.findFirst({
+            where: { id, condominiumId },
+            include: listingInclude,
+          });
+
+          return { refreshed: row, previousLenderId: prevLenderId };
+        },
+      );
+
+      if (!refreshed) {
+        throw new AppError(
+          "GARAGE_LISTING_NOT_FOUND",
+          404,
+          "Pedido de vaga não encontrado.",
+        );
+      }
+
+      const participants = await loadParticipantsMap(prisma, condominiumId, [
+        refreshed.requesterId,
+        previousLenderId,
+      ]);
+
+      return {
+        listing: mapListingDto(refreshed, participants),
+        previousLenderId,
+        previousLender:
+          participants.get(previousLenderId) ??
+          fallbackParticipant(previousLenderId),
+      };
+    },
+
+    async completeLoanAtomically({ id, condominiumId, actorUserId }) {
+      const refreshed = await prisma.$transaction(async (tx) => {
+        const listing = await tx.garageListing.findFirst({
+          where: { id, condominiumId },
+          select: {
+            id: true,
+            requesterId: true,
+            lenderId: true,
+            status: true,
+          },
+        });
+
+        if (!listing) {
+          throw new AppError(
+            "GARAGE_LISTING_NOT_FOUND",
+            404,
+            "Pedido de vaga não encontrado.",
+          );
+        }
+
+        if (listing.status === "COMPLETED") {
+          throw new AppError(
+            "LOAN_ALREADY_COMPLETED",
+            409,
+            "Este empréstimo já foi concluído.",
+          );
+        }
+
+        if (listing.status === "OPEN" && listing.requesterId !== actorUserId) {
+          throw new AppError(
+            "FORBIDDEN",
+            403,
+            "Apenas o solicitante pode encerrar um pedido em aberto.",
+          );
+        }
+
+        if (
+          listing.status === "ACCEPTED" &&
+          listing.requesterId !== actorUserId &&
+          listing.lenderId !== actorUserId
+        ) {
+          throw new AppError(
+            "FORBIDDEN",
+            403,
+            "Apenas os envolvidos podem concluir este empréstimo.",
+          );
+        }
+
+        const updated = await tx.garageListing.updateMany({
+          where: {
+            id,
+            condominiumId,
+            status: listing.status,
+          },
+          data: {
+            status: "COMPLETED",
+          },
+        });
+
+        if (updated.count === 0) {
+          throw new AppError(
+            "LOAN_ALREADY_COMPLETED",
+            409,
+            "Este empréstimo já foi atualizado.",
+          );
+        }
+
+        return tx.garageListing.findFirst({
+          where: { id, condominiumId },
+          include: listingInclude,
+        });
+      });
+
+      if (!refreshed) {
+        throw new AppError(
+          "GARAGE_LISTING_NOT_FOUND",
+          404,
+          "Pedido de vaga não encontrado.",
+        );
+      }
+
+      const participants = await loadParticipantsMap(prisma, condominiumId, [
+        refreshed.requesterId,
+        refreshed.lenderId,
+      ]);
+      return mapListingDto(refreshed, participants);
     },
   };
 }

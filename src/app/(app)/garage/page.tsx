@@ -4,7 +4,6 @@ import { Suspense } from "react";
 import { GarageBoard } from "@/components/garage/garage-board";
 import { BoardSkeleton } from "@/components/ui/loading-skeletons";
 import { createGarageService } from "@/modules/garage/service";
-import { createReservationsService } from "@/modules/reservations/service";
 import { requireApprovedMembership } from "@/shared/security/guards";
 
 export const metadata: Metadata = {
@@ -25,12 +24,10 @@ async function GarageContent({
   }
 
   const garageService = createGarageService();
-  const reservationsService = createReservationsService();
 
-  const [initialMaps, initialListings, reservations] = await Promise.all([
+  const [initialMaps, initialListings] = await Promise.all([
     garageService.listMaps({ actor }),
-    garageService.listActiveListings({ actor, query: { type: "REQUEST" } }),
-    reservationsService.listMyReservations({ actor }),
+    garageService.listBoardLoans({ actor }),
   ]);
 
   const initialViewMode = params.view === "map" ? "map" : "list";
@@ -40,7 +37,6 @@ async function GarageContent({
       currentUserId={actor.user.id}
       initialMaps={initialMaps}
       initialListings={initialListings}
-      initialOutgoingReservations={reservations.outgoing}
       initialViewMode={initialViewMode}
       initialSelectedListingId={params.listingId ?? null}
     />

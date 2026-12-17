@@ -1,4 +1,5 @@
 import type {
+  GarageLoanStatus,
   PrismaClient,
   ReservationStatus,
 } from "@/generated/prisma/client";
@@ -6,7 +7,7 @@ import { getPrismaClient } from "@/shared/db/prisma";
 import type { ContactTargetType } from "./schema";
 
 export interface ContactTargetRecord {
-  targetType: ContactTargetType;
+  targetType: Exclude<ContactTargetType, "RESERVATION" | "GARAGE">;
   targetId: string;
   condominiumId: string;
   title: string;
@@ -14,6 +15,21 @@ export interface ContactTargetRecord {
   authorFirstName: string;
   authorWhatsappEncrypted: string;
   authorWhatsappMasked: string;
+}
+
+export interface GarageContactRecord {
+  id: string;
+  condominiumId: string;
+  title: string;
+  status: GarageLoanStatus;
+  requesterId: string;
+  requesterFirstName: string;
+  requesterWhatsappEncrypted: string;
+  requesterWhatsappMasked: string;
+  lenderId: string | null;
+  lenderFirstName: string;
+  lenderWhatsappEncrypted: string;
+  lenderWhatsappMasked: string;
 }
 
 export interface ReservationContactRecord {
@@ -33,10 +49,14 @@ export interface ReservationContactRecord {
 
 export interface ContactsRepository {
   findContactTargetInCondominium(params: {
-    targetType: ContactTargetType;
+    targetType: Exclude<ContactTargetType, "RESERVATION" | "GARAGE">;
     targetId: string;
     condominiumId: string;
   }): Promise<ContactTargetRecord | null>;
+  findGarageContactInCondominium(params: {
+    listingId: string;
+    condominiumId: string;
+  }): Promise<GarageContactRecord | null>;
   findReservationContactInCondominium(params: {
     reservationId: string;
     condominiumId: string;
@@ -61,12 +81,7 @@ export function createContactsRepository(
     }) {
       let target: { id: string; title: string; authorId: string } | null = null;
 
-      if (targetType === "GARAGE") {
-        target = await prisma.garageListing.findFirst({
-          where: { id: targetId, condominiumId },
-          select: { id: true, title: true, authorId: true },
-        });
-      } else if (targetType === "CLASSIFIED") {
+      if (targetType === "CLASSIFIED") {
         target = await prisma.classifiedItem.findFirst({
           where: { id: targetId, condominiumId },
           select: { id: true, title: true, authorId: true },
@@ -114,6 +129,72 @@ export function createContactsRepository(
       };
     },
 
+    async findGarageContactInCondominium({ listingId, condominiumId }) {
+      const listing = await prisma.garageListing.findFirst({
+        where: { id: listingId, condominiumId },
+        select: {
+          id: true,
+          condominiumId: true,
+          title: true,
+          status: true,
+          requesterId: true,
+          lenderId: true,
+        },
+      });
+
+      if (!listing) {
+        return null;
+      }
+
+      const userIds = listing.lenderId
+        ? [listing.requesterId, listing.lenderId]
+        : [listing.requesterId];
+
+      const memberships = await prisma.membership.findMany({
+        where: {
+          condominiumId,
+          userId: { in: userIds },
+        },
+        select: {
+          userId: true,
+          user: {
+            select: {
+              fullName: true,
+              whatsappEncrypted: true,
+              whatsappMasked: true,
+            },
+          },
+        },
+      });
+
+      const requesterMembership = memberships.find(
+        (m) => m.userId === listing.requesterId,
+      );
+      const lenderMembership = listing.lenderId
+        ? memberships.find((m) => m.userId === listing.lenderId)
+        : undefined;
+
+      return {
+        id: listing.id,
+        condominiumId: listing.condominiumId,
+        title: listing.title,
+        status: listing.status,
+        requesterId: listing.requesterId,
+        requesterFirstName: requesterMembership
+          ? extractFirstName(requesterMembership.user.fullName)
+          : "Vizinho",
+        requesterWhatsappEncrypted:
+          requesterMembership?.user.whatsappEncrypted ?? "",
+        requesterWhatsappMasked: requesterMembership?.user.whatsappMasked ?? "",
+        lenderId: listing.lenderId,
+        lenderFirstName: lenderMembership
+          ? extractFirstName(lenderMembership.user.fullName)
+          : "Vizinho",
+        lenderWhatsappEncrypted: lenderMembership?.user.whatsappEncrypted ?? "",
+        lenderWhatsappMasked: lenderMembership?.user.whatsappMasked ?? "",
+      };
+    },
+
     async findReservationContactInCondominium({
       reservationId,
       condominiumId,
@@ -136,15 +217,10 @@ export function createContactsRepository(
       }
 
       const [target, memberships] = await Promise.all([
-        reservation.targetType === "CLASSIFIED"
-          ? prisma.classifiedItem.findFirst({
-              where: { id: reservation.targetId, condominiumId },
-              select: { title: true },
-            })
-          : prisma.garageListing.findFirst({
-              where: { id: reservation.targetId, condominiumId },
-              select: { title: true },
-            }),
+        prisma.classifiedItem.findFirst({
+          where: { id: reservation.targetId, condominiumId },
+          select: { title: true },
+        }),
         prisma.membership.findMany({
           where: {
             condominiumId,

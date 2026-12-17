@@ -1,9 +1,5 @@
 import { z } from "zod";
-import type {
-  GarageListingType,
-  ListingStatus,
-  ReservationStatus,
-} from "@/generated/prisma/client";
+import type { GarageLoanStatus } from "@/generated/prisma/client";
 
 export const normalizedCoordSchema = z
   .number()
@@ -19,83 +15,23 @@ export const createGarageMapInputSchema = z.object({
   imageUrl: z.url("URL da imagem da planta inválida."),
 });
 
-export const createGarageListingInputSchema = z
-  .object({
-    type: z.enum(["MONTHLY", "DAILY", "LOAN", "REQUEST"]).default("REQUEST"),
-    title: z
-      .string()
-      .trim()
-      .min(3, "Informe um título com pelo menos 3 caracteres.")
-      .max(120, "Título muito longo."),
-    priceCents: z
-      .number()
-      .int("O valor deve ser inteiro em centavos.")
-      .nonnegative("O valor não pode ser negativo.")
-      .nullable()
-      .optional(),
-    availabilityText: z
-      .string()
-      .trim()
-      .min(2, "Informe a disponibilidade da vaga.")
-      .max(120, "Texto de disponibilidade muito longo."),
-    notes: z
-      .string()
-      .trim()
-      .max(1000, "Observações muito longas.")
-      .nullable()
-      .optional(),
-    mapId: z.uuid("Identificador da planta inválido.").nullable().optional(),
-    pinX: normalizedCoordSchema.nullable().optional(),
-    pinY: normalizedCoordSchema.nullable().optional(),
-  })
-  .superRefine((value, ctx) => {
-    if (
-      (value.type === "MONTHLY" || value.type === "DAILY") &&
-      (typeof value.priceCents !== "number" || value.priceCents <= 0)
-    ) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["priceCents"],
-        message: "Aluguel mensal ou diário exige valor maior que zero.",
-      });
-    }
-
-    if (
-      value.type === "LOAN" &&
-      value.priceCents !== undefined &&
-      value.priceCents !== null &&
-      value.priceCents !== 0
-    ) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["priceCents"],
-        message: "Empréstimo gratuito não deve possuir valor cobrado.",
-      });
-    }
-
-    const hasMap = value.mapId !== undefined && value.mapId !== null;
-    const hasPinX = value.pinX !== undefined && value.pinX !== null;
-    const hasPinY = value.pinY !== undefined && value.pinY !== null;
-
-    if (hasMap && (!hasPinX || !hasPinY)) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["pinX"],
-        message: "Selecione o ponto exato da vaga na planta.",
-      });
-    }
-
-    if (!hasMap && (hasPinX || hasPinY)) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["mapId"],
-        message: "Selecione o pavimento correspondente ao pino marcado.",
-      });
-    }
-  });
-
-export const updateGarageListingStatusSchema = z.object({
-  status: z.enum(["AVAILABLE", "RESERVED", "CLOSED"]),
+export const createGarageListingInputSchema = z.object({
+  title: z
+    .string()
+    .trim()
+    .min(3, "Informe um título com pelo menos 3 caracteres.")
+    .max(120, "Título muito longo."),
+  availabilityText: z
+    .string()
+    .trim()
+    .min(2, "Informe a disponibilidade da vaga.")
+    .max(120, "Texto de disponibilidade muito longo."),
+  notes: z
+    .string()
+    .trim()
+    .max(1000, "Observações muito longas.")
+    .nullable()
+    .optional(),
 });
 
 export const updateGarageListingInputSchema = z.object({
@@ -104,12 +40,6 @@ export const updateGarageListingInputSchema = z.object({
     .trim()
     .min(3, "Informe um título com pelo menos 3 caracteres.")
     .max(120, "Título muito longo.")
-    .optional(),
-  priceCents: z
-    .number()
-    .int("O valor deve ser inteiro em centavos.")
-    .nonnegative("O valor não pode ser negativo.")
-    .nullable()
     .optional(),
   availabilityText: z
     .string()
@@ -123,11 +53,37 @@ export const updateGarageListingInputSchema = z.object({
     .max(1000, "Observações muito longas.")
     .nullable()
     .optional(),
-  status: z.enum(["AVAILABLE", "RESERVED", "CLOSED"]).optional(),
 });
 
+export const acceptGarageLoanInputSchema = z
+  .object({
+    mapId: z.uuid("Identificador da planta inválido.").nullable().optional(),
+    pinX: normalizedCoordSchema.nullable().optional(),
+    pinY: normalizedCoordSchema.nullable().optional(),
+  })
+  .superRefine((value, ctx) => {
+    const hasMap = value.mapId !== undefined && value.mapId !== null;
+    const hasPinX = value.pinX !== undefined && value.pinX !== null;
+    const hasPinY = value.pinY !== undefined && value.pinY !== null;
+
+    if (hasMap && (!hasPinX || !hasPinY)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["pinX"],
+        message: "Toque na planta para marcar a posição da vaga.",
+      });
+    }
+
+    if (!hasMap && (hasPinX || hasPinY)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["mapId"],
+        message: "Selecione o pavimento correspondente ao pino marcado.",
+      });
+    }
+  });
+
 export const listGarageListingsQuerySchema = z.object({
-  type: z.enum(["MONTHLY", "DAILY", "LOAN", "REQUEST"]).optional(),
   mapId: z.uuid("Identificador da planta inválido.").optional(),
 });
 
@@ -135,9 +91,10 @@ export type CreateGarageMapInput = z.infer<typeof createGarageMapInputSchema>;
 export type CreateGarageListingInput = z.infer<
   typeof createGarageListingInputSchema
 >;
-export type UpdateGarageListingStatusInput = z.infer<
-  typeof updateGarageListingStatusSchema
+export type UpdateGarageListingInput = z.infer<
+  typeof updateGarageListingInputSchema
 >;
+export type AcceptGarageLoanInput = z.infer<typeof acceptGarageLoanInputSchema>;
 export type ListGarageListingsQuery = z.infer<
   typeof listGarageListingsQuerySchema
 >;
@@ -150,7 +107,7 @@ export interface GarageMapDto {
   createdAt: string;
 }
 
-export interface GarageAuthorDto {
+export interface GarageParticipantDto {
   id: string;
   firstName: string;
   block: string;
@@ -158,31 +115,27 @@ export interface GarageAuthorDto {
   whatsappMasked: string;
 }
 
-export interface GarageActiveOfferDto {
-  reservationId: string;
-  status: ReservationStatus;
-  lenderId: string;
-  lenderFirstName: string;
-  lenderBlock: string;
-  lenderUnit: string;
-  lenderWhatsappMasked: string;
-}
-
 export interface GarageListingDto {
   id: string;
   condominiumId: string;
-  authorId: string;
+  requesterId: string;
+  lenderId: string | null;
   mapId: string | null;
   floorName: string | null;
-  type: GarageListingType;
   title: string;
-  priceCents: number | null;
   availabilityText: string;
   notes: string | null;
   pinX: number | null;
   pinY: number | null;
-  status: ListingStatus;
+  status: GarageLoanStatus;
+  acceptedAt: string | null;
   createdAt: string;
-  author: GarageAuthorDto;
-  activeOffer?: GarageActiveOfferDto | null;
+  requester: GarageParticipantDto;
+  lender: GarageParticipantDto | null;
+}
+
+export interface CancelledGarageLoanResult {
+  listing: GarageListingDto;
+  previousLenderId: string;
+  previousLender: GarageParticipantDto;
 }

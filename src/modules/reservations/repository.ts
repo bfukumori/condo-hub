@@ -19,9 +19,6 @@ export interface ReservationsRepository {
     targetId: string;
     requesterId: string;
     now: Date;
-    mapId?: string | null;
-    pinX?: number | null;
-    pinY?: number | null;
   }): Promise<ReservationDetailDto>;
   updateAtomicReservationStatus(params: {
     reservationId: string;
@@ -39,10 +36,6 @@ export interface ReservationsRepository {
 interface TargetMeta {
   title: string;
   status: ListingStatus;
-  mapId?: string | null;
-  floorName?: string | null;
-  pinX?: number | null;
-  pinY?: number | null;
 }
 
 function extractFirstName(fullName: string): string {
@@ -110,52 +103,20 @@ async function loadTargetMetaMap(
   const classifiedIds = rows
     .filter((r) => r.targetType === "CLASSIFIED")
     .map((r) => r.targetId);
-  const garageIds = rows
-    .filter((r) => r.targetType === "GARAGE")
-    .map((r) => r.targetId);
 
-  const [classifieds, garages] = await Promise.all([
+  const classifieds =
     classifiedIds.length > 0
-      ? prisma.classifiedItem.findMany({
+      ? await prisma.classifiedItem.findMany({
           where: { condominiumId, id: { in: classifiedIds } },
           select: { id: true, title: true, status: true },
         })
-      : Promise.resolve([]),
-    garageIds.length > 0
-      ? prisma.garageListing.findMany({
-          where: { condominiumId, id: { in: garageIds } },
-          select: {
-            id: true,
-            title: true,
-            status: true,
-            mapId: true,
-            pinX: true,
-            pinY: true,
-            map: {
-              select: {
-                floorName: true,
-              },
-            },
-          },
-        })
-      : Promise.resolve([]),
-  ]);
+      : [];
 
   const map = new Map<string, TargetMeta>();
   for (const item of classifieds) {
     map.set(`CLASSIFIED:${item.id}`, {
       title: item.title,
       status: item.status,
-    });
-  }
-  for (const item of garages) {
-    map.set(`GARAGE:${item.id}`, {
-      title: item.title,
-      status: item.status,
-      mapId: item.mapId,
-      floorName: item.map?.floorName ?? null,
-      pinX: item.pinX,
-      pinY: item.pinY,
     });
   }
   return map;
@@ -183,12 +144,6 @@ function toDetailDto(
     targetId: row.targetId,
     targetTitle: meta?.title ?? "Anúncio",
     targetStatus: meta?.status ?? "AVAILABLE",
-    ...(meta?.mapId !== undefined ? { targetMapId: meta.mapId } : {}),
-    ...(meta?.floorName !== undefined
-      ? { targetFloorName: meta.floorName }
-      : {}),
-    ...(meta?.pinX !== undefined ? { targetPinX: meta.pinX } : {}),
-    ...(meta?.pinY !== undefined ? { targetPinY: meta.pinY } : {}),
     requesterId: row.requesterId,
     ownerId: row.ownerId,
     status: row.status,
@@ -211,161 +166,60 @@ export function createReservationsRepository(
       targetId,
       requesterId,
       now,
-      mapId,
-      pinX,
-      pinY,
     }) {
       const created = await prisma.$transaction(async (tx) => {
-        let ownerId: string;
-        let targetTitle: string;
-        let targetMapId: string | null = null;
-        let targetFloorName: string | null = null;
-        let targetPinX: number | null = null;
-        let targetPinY: number | null = null;
+        const item = await tx.classifiedItem.findFirst({
+          where: { id: targetId, condominiumId },
+          select: {
+            id: true,
+            authorId: true,
+            title: true,
+            status: true,
+            expiresAt: true,
+          },
+        });
 
-        if (targetType === "CLASSIFIED") {
-          const item = await tx.classifiedItem.findFirst({
-            where: { id: targetId, condominiumId },
-            select: {
-              id: true,
-              authorId: true,
-              title: true,
-              status: true,
-              expiresAt: true,
-            },
-          });
+        if (!item) {
+          throw new AppError(
+            "TARGET_NOT_FOUND",
+            404,
+            "Anúncio não encontrado.",
+          );
+        }
+        if (item.authorId === requesterId) {
+          throw new AppError(
+            "CANNOT_RESERVE_OWN_ITEM",
+            400,
+            "Você não pode reservar o próprio anúncio.",
+          );
+        }
+        if (item.expiresAt.getTime() <= now.getTime()) {
+          throw new AppError("ITEM_EXPIRED", 409, "Este anúncio já expirou.");
+        }
+        if (item.status !== "AVAILABLE") {
+          throw new AppError(
+            "ITEM_NOT_AVAILABLE",
+            409,
+            "Este item não está mais disponível para reserva.",
+          );
+        }
 
-          if (!item) {
-            throw new AppError(
-              "TARGET_NOT_FOUND",
-              404,
-              "Anúncio não encontrado.",
-            );
-          }
-          if (item.authorId === requesterId) {
-            throw new AppError(
-              "CANNOT_RESERVE_OWN_ITEM",
-              400,
-              "Você não pode reservar o próprio anúncio.",
-            );
-          }
-          if (item.expiresAt.getTime() <= now.getTime()) {
-            throw new AppError("ITEM_EXPIRED", 409, "Este anúncio já expirou.");
-          }
-          if (item.status !== "AVAILABLE") {
-            throw new AppError(
-              "ITEM_NOT_AVAILABLE",
-              409,
-              "Este item não está mais disponível para reserva.",
-            );
-          }
+        const updated = await tx.classifiedItem.updateMany({
+          where: {
+            id: targetId,
+            condominiumId,
+            status: "AVAILABLE",
+            expiresAt: { gt: now },
+          },
+          data: { status: "RESERVED" },
+        });
 
-          const updated = await tx.classifiedItem.updateMany({
-            where: {
-              id: targetId,
-              condominiumId,
-              status: "AVAILABLE",
-              expiresAt: { gt: now },
-            },
-            data: { status: "RESERVED" },
-          });
-
-          if (updated.count === 0) {
-            throw new AppError(
-              "ITEM_NOT_AVAILABLE",
-              409,
-              "Este item acabou de ser reservado por outro morador.",
-            );
-          }
-
-          ownerId = item.authorId;
-          targetTitle = item.title;
-        } else {
-          const listing = await tx.garageListing.findFirst({
-            where: { id: targetId, condominiumId },
-            select: {
-              id: true,
-              authorId: true,
-              title: true,
-              type: true,
-              status: true,
-            },
-          });
-
-          if (!listing) {
-            throw new AppError(
-              "TARGET_NOT_FOUND",
-              404,
-              "Pedido não encontrado.",
-            );
-          }
-          if (listing.authorId === requesterId) {
-            throw new AppError(
-              "CANNOT_RESERVE_OWN_ITEM",
-              400,
-              "Você não pode aceitar a própria solicitação.",
-            );
-          }
-          if (listing.status !== "AVAILABLE") {
-            throw new AppError(
-              "ITEM_NOT_AVAILABLE",
-              409,
-              "Este pedido já recebeu uma oferta de vaga.",
-            );
-          }
-
-          if (
-            mapId &&
-            pinX !== undefined &&
-            pinX !== null &&
-            pinY !== undefined &&
-            pinY !== null
-          ) {
-            const garageMap = await tx.garageMap.findFirst({
-              where: { id: mapId, condominiumId },
-              select: { id: true, floorName: true },
-            });
-            if (!garageMap) {
-              throw new AppError(
-                "GARAGE_MAP_NOT_FOUND",
-                404,
-                "Planta de pavimento não encontrada neste condomínio.",
-              );
-            }
-            targetMapId = garageMap.id;
-            targetFloorName = garageMap.floorName;
-            targetPinX = pinX;
-            targetPinY = pinY;
-          }
-
-          const updated = await tx.garageListing.updateMany({
-            where: {
-              id: targetId,
-              condominiumId,
-              status: "AVAILABLE",
-            },
-            data: {
-              status: "RESERVED",
-              ...(targetMapId && targetPinX !== null && targetPinY !== null
-                ? {
-                    mapId: targetMapId,
-                    pinX: targetPinX,
-                    pinY: targetPinY,
-                  }
-                : {}),
-            },
-          });
-
-          if (updated.count === 0) {
-            throw new AppError(
-              "ITEM_NOT_AVAILABLE",
-              409,
-              "Esta vaga acabou de ser reservada por outro morador.",
-            );
-          }
-
-          ownerId = listing.authorId;
-          targetTitle = listing.title;
+        if (updated.count === 0) {
+          throw new AppError(
+            "ITEM_NOT_AVAILABLE",
+            409,
+            "Este item acabou de ser reservado por outro morador.",
+          );
         }
 
         const reservation = await tx.reservation.create({
@@ -374,18 +228,14 @@ export function createReservationsRepository(
             targetType,
             targetId,
             requesterId,
-            ownerId,
+            ownerId: item.authorId,
             status: "PENDING_OWNER",
           },
         });
 
         return {
           reservation,
-          targetTitle,
-          targetMapId,
-          targetFloorName,
-          targetPinX,
-          targetPinY,
+          targetTitle: item.title,
         };
       });
 
@@ -400,10 +250,6 @@ export function createReservationsRepository(
           {
             title: created.targetTitle,
             status: "RESERVED",
-            mapId: created.targetMapId,
-            floorName: created.targetFloorName,
-            pinX: created.targetPinX,
-            pinY: created.targetPinY,
           },
         ],
       ]);
@@ -460,16 +306,10 @@ export function createReservationsRepository(
 
         if (action === "CANCEL") {
           if (!isOwner) {
-            const target =
-              reservation.targetType === "CLASSIFIED"
-                ? await tx.classifiedItem.findFirst({
-                    where: { id: reservation.targetId, condominiumId },
-                    select: { status: true },
-                  })
-                : await tx.garageListing.findFirst({
-                    where: { id: reservation.targetId, condominiumId },
-                    select: { status: true },
-                  });
+            const target = await tx.classifiedItem.findFirst({
+              where: { id: reservation.targetId, condominiumId },
+              select: { status: true },
+            });
 
             if (target?.status === "CLOSED") {
               throw new AppError(
@@ -485,30 +325,14 @@ export function createReservationsRepository(
             data: { status: "CANCELLED" },
           });
 
-          if (reservation.targetType === "CLASSIFIED") {
-            await tx.classifiedItem.updateMany({
-              where: {
-                id: reservation.targetId,
-                condominiumId,
-                status: "RESERVED",
-              },
-              data: { status: "AVAILABLE" },
-            });
-          } else {
-            await tx.garageListing.updateMany({
-              where: {
-                id: reservation.targetId,
-                condominiumId,
-                status: "RESERVED",
-              },
-              data: {
-                status: "AVAILABLE",
-                mapId: null,
-                pinX: null,
-                pinY: null,
-              },
-            });
-          }
+          await tx.classifiedItem.updateMany({
+            where: {
+              id: reservation.targetId,
+              condominiumId,
+              status: "RESERVED",
+            },
+            data: { status: "AVAILABLE" },
+          });
 
           return cancelled;
         }
@@ -519,17 +343,10 @@ export function createReservationsRepository(
         });
 
         if (completeListing) {
-          if (reservation.targetType === "CLASSIFIED") {
-            await tx.classifiedItem.updateMany({
-              where: { id: reservation.targetId, condominiumId },
-              data: { status: "CLOSED" },
-            });
-          } else {
-            await tx.garageListing.updateMany({
-              where: { id: reservation.targetId, condominiumId },
-              data: { status: "CLOSED" },
-            });
-          }
+          await tx.classifiedItem.updateMany({
+            where: { id: reservation.targetId, condominiumId },
+            data: { status: "CLOSED" },
+          });
         }
 
         return confirmed;
@@ -550,6 +367,7 @@ export function createReservationsRepository(
       const rows = await prisma.reservation.findMany({
         where: {
           condominiumId,
+          targetType: "CLASSIFIED",
           OR: [{ ownerId: userId }, { requesterId: userId }],
         },
         orderBy: { createdAt: "desc" },

@@ -16,6 +16,7 @@ import {
   type WhatsAppContactTarget,
 } from "@/components/contacts/whatsapp-contact-sheet";
 import type {
+  GarageLoanStatus,
   ListingStatus,
   ServicePostStatus,
 } from "@/generated/prisma/client";
@@ -35,6 +36,12 @@ const STATUS_LABELS: Record<ListingStatus, string> = {
   AVAILABLE: "Disponível",
   RESERVED: "Reservado",
   CLOSED: "Concluído",
+};
+
+const GARAGE_LOAN_STATUS_LABELS: Record<GarageLoanStatus, string> = {
+  OPEN: "Em aberto",
+  ACCEPTED: "Confirmado",
+  COMPLETED: "Concluído",
 };
 
 type EditingState =
@@ -63,12 +70,14 @@ type EditingState =
   | null;
 
 export function MyListingsSection({
+  currentUserId,
   initialClassifieds,
   initialGarageListings,
   initialServicePosts,
   initialIncomingReservations,
   initialOutgoingReservations,
 }: {
+  currentUserId: string;
   initialClassifieds: ClassifiedItemDto[];
   initialGarageListings: GarageListingDto[];
   initialServicePosts: ServicePostDto[];
@@ -162,23 +171,13 @@ export function MyListingsSection({
         prev.map((r) => (r.id === updated.id ? updated : r)),
       );
 
-      if (updated.targetType === "CLASSIFIED") {
-        setMyClassifieds((prev) =>
-          prev.map((item) =>
-            item.id === updated.targetId
-              ? { ...item, status: updated.targetStatus }
-              : item,
-          ),
-        );
-      } else {
-        setMyGarageListings((prev) =>
-          prev.map((item) =>
-            item.id === updated.targetId
-              ? { ...item, status: updated.targetStatus }
-              : item,
-          ),
-        );
-      }
+      setMyClassifieds((prev) =>
+        prev.map((item) =>
+          item.id === updated.targetId
+            ? { ...item, status: updated.targetStatus }
+            : item,
+        ),
+      );
     } catch {
       setErrorMessage("Erro de conexão ao atualizar reserva.");
     } finally {
@@ -186,19 +185,20 @@ export function MyListingsSection({
     }
   }
 
-  async function handleGarageStatusChange(
+  async function handleGarageLoanAction(
     listingId: string,
-    status: ListingStatus,
+    action: "cancel" | "complete",
   ) {
     setBusyId(listingId);
     setErrorMessage(null);
 
     try {
-      const response = await fetch(`/api/garage-listings/${listingId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status }),
-      });
+      const response = await fetch(
+        `/api/garage-listings/${listingId}/${action}`,
+        {
+          method: "POST",
+        },
+      );
 
       const body = (await response.json().catch(() => ({}))) as {
         listing?: GarageListingDto;
@@ -207,7 +207,7 @@ export function MyListingsSection({
 
       if (!response.ok || !body.listing) {
         setErrorMessage(
-          body.error?.message ?? "Não foi possível atualizar o status da vaga.",
+          body.error?.message ?? "Não foi possível atualizar o empréstimo.",
         );
         return;
       }
@@ -217,7 +217,7 @@ export function MyListingsSection({
         prev.map((item) => (item.id === updated.id ? updated : item)),
       );
     } catch {
-      setErrorMessage("Erro de conexão ao atualizar vaga.");
+      setErrorMessage("Erro de conexão ao atualizar empréstimo.");
     } finally {
       setBusyId(null);
     }
@@ -470,9 +470,7 @@ export function MyListingsSection({
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <span className="text-[10px] font-semibold uppercase tracking-wide text-teal-700">
-                        {res.targetType === "GARAGE"
-                          ? "Empréstimo de vaga"
-                          : "Classificados"}
+                        Classificados
                       </span>
                       <p className="text-sm font-bold text-slate-900">
                         {res.targetTitle}
@@ -500,20 +498,6 @@ export function MyListingsSection({
                   </div>
 
                   <div className="flex flex-wrap gap-2">
-                    {res.targetType === "GARAGE" && res.targetMapId ? (
-                      <Link
-                        href={`/garage?view=map&listingId=${res.targetId}`}
-                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-800 transition-colors hover:bg-teal-100"
-                      >
-                        <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>
-                          Ver vaga na planta
-                          {res.targetFloorName
-                            ? ` (${res.targetFloorName})`
-                            : ""}
-                        </span>
-                      </Link>
-                    ) : null}
                     <button
                       type="button"
                       disabled={isBusy}
@@ -589,17 +573,22 @@ export function MyListingsSection({
 
       <section className="space-y-2.5">
         <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-          Meus Pedidos de Vaga ({myGarageListings.length})
+          Meus Empréstimos de Vaga ({myGarageListings.length})
         </h2>
 
         {myGarageListings.length === 0 ? (
           <p className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-4 text-center text-xs text-slate-500">
-            Você ainda não pediu nenhuma vaga emprestada.
+            Você ainda não participou de nenhum empréstimo de vaga.
           </p>
         ) : (
           <ul className="space-y-2.5">
             {myGarageListings.map((listing) => {
               const isBusy = busyId === listing.id;
+              const isRequester = listing.requesterId === currentUserId;
+              const isLender = listing.lenderId === currentUserId;
+              const otherParticipant = isRequester
+                ? listing.lender
+                : listing.requester;
               const isEditingThis =
                 editing?.kind === "garage" && editing.id === listing.id;
               return (
@@ -609,6 +598,9 @@ export function MyListingsSection({
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div>
+                      <span className="text-[10px] font-semibold uppercase tracking-wide text-teal-700">
+                        {isLender ? "Vaga que emprestei" : "Meu pedido de vaga"}
+                      </span>
                       <p className="text-sm font-bold text-slate-900">
                         {listing.title}
                       </p>
@@ -616,30 +608,49 @@ export function MyListingsSection({
                         {listing.floorName ? `${listing.floorName} • ` : ""}
                         {listing.availabilityText}
                       </p>
+                      {otherParticipant ? (
+                        <p className="mt-0.5 text-xs text-slate-600">
+                          {isRequester ? "Emprestada por: " : "Para: "}
+                          <strong>
+                            {otherParticipant.firstName} (
+                            {otherParticipant.block} • {otherParticipant.unit})
+                          </strong>
+                        </p>
+                      ) : null}
                     </div>
                     <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setEditing(
-                            isEditingThis
-                              ? null
-                              : {
-                                  kind: "garage",
-                                  id: listing.id,
-                                  title: listing.title,
-                                  availabilityText: listing.availabilityText,
-                                  notes: listing.notes ?? "",
-                                },
-                          )
-                        }
-                        aria-label={`Editar ${listing.title}`}
-                        className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                      {isRequester && listing.status === "OPEN" ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditing(
+                              isEditingThis
+                                ? null
+                                : {
+                                    kind: "garage",
+                                    id: listing.id,
+                                    title: listing.title,
+                                    availabilityText: listing.availabilityText,
+                                    notes: listing.notes ?? "",
+                                  },
+                            )
+                          }
+                          aria-label={`Editar ${listing.title}`}
+                          className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                        >
+                          <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      ) : null}
+                      <span
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          listing.status === "ACCEPTED"
+                            ? "bg-emerald-50 text-emerald-800"
+                            : listing.status === "OPEN"
+                              ? "bg-teal-50 text-teal-800"
+                              : "bg-slate-100 text-slate-700"
+                        }`}
                       >
-                        <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
-                      <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
-                        {STATUS_LABELS[listing.status]}
+                        {GARAGE_LOAN_STATUS_LABELS[listing.status]}
                       </span>
                     </div>
                   </div>
@@ -698,42 +709,87 @@ export function MyListingsSection({
                     </form>
                   ) : null}
 
-                  {listing.mapId &&
-                  listing.pinX !== null &&
-                  listing.pinY !== null ? (
-                    <Link
-                      href={`/garage?view=map&listingId=${listing.id}`}
-                      className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-800 transition-colors hover:bg-teal-100"
-                    >
-                      <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>
-                        Ver vaga na planta
-                        {listing.floorName ? ` (${listing.floorName})` : ""}
-                      </span>
-                    </Link>
-                  ) : null}
-
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {(["AVAILABLE", "RESERVED", "CLOSED"] as const).map(
-                      (statusOption) => (
-                        <button
-                          key={statusOption}
-                          type="button"
-                          disabled={isBusy || listing.status === statusOption}
-                          onClick={() =>
-                            handleGarageStatusChange(listing.id, statusOption)
-                          }
-                          className={`rounded-xl border px-2 py-1.5 text-[11px] font-semibold transition-colors ${
-                            listing.status === statusOption
-                              ? "border-teal-700 bg-teal-50 text-teal-800"
-                              : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-                          } disabled:opacity-60`}
+                  {listing.status === "ACCEPTED" ? (
+                    <div className="flex flex-wrap gap-2">
+                      {listing.mapId &&
+                      listing.pinX !== null &&
+                      listing.pinY !== null ? (
+                        <Link
+                          href={`/garage?view=map&listingId=${listing.id}`}
+                          className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-800 transition-colors hover:bg-teal-100"
                         >
-                          {STATUS_LABELS[statusOption]}
+                          <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>
+                            Ver vaga na planta
+                            {listing.floorName ? ` (${listing.floorName})` : ""}
+                          </span>
+                        </Link>
+                      ) : null}
+
+                      {otherParticipant ? (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() =>
+                            setContactTarget({
+                              targetType: "GARAGE",
+                              targetId: listing.id,
+                              title: listing.title,
+                              authorFirstName: otherParticipant.firstName,
+                              block: otherParticipant.block,
+                              unit: otherParticipant.unit,
+                              whatsappMasked: otherParticipant.whatsappMasked,
+                            })
+                          }
+                          className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100 disabled:opacity-50"
+                        >
+                          <MessageCircle
+                            className="h-3.5 w-3.5"
+                            aria-hidden="true"
+                          />
+                          <span>Chamar no WhatsApp</span>
                         </button>
-                      ),
-                    )}
-                  </div>
+                      ) : null}
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() =>
+                          handleGarageLoanAction(listing.id, "complete")
+                        }
+                        className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl border border-teal-200 bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-800 hover:bg-teal-100 disabled:opacity-50"
+                      >
+                        <CheckCircle2
+                          className="h-3.5 w-3.5"
+                          aria-hidden="true"
+                        />
+                        <span>Concluir</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() =>
+                          handleGarageLoanAction(listing.id, "cancel")
+                        }
+                        className="inline-flex items-center justify-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                      >
+                        <X className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Cancelar empréstimo</span>
+                      </button>
+                    </div>
+                  ) : listing.status === "OPEN" && isRequester ? (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() =>
+                        handleGarageLoanAction(listing.id, "complete")
+                      }
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+                    >
+                      Encerrar pedido
+                    </button>
+                  ) : null}
                 </li>
               );
             })}
@@ -1072,9 +1128,7 @@ export function MyListingsSection({
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <span className="text-[10px] font-semibold uppercase tracking-wide text-teal-700">
-                        {res.targetType === "GARAGE"
-                          ? "Empréstimo de vaga"
-                          : "Classificados"}
+                        Classificados
                       </span>
                       <p className="text-sm font-bold text-slate-900">
                         {res.targetTitle}
@@ -1111,20 +1165,6 @@ export function MyListingsSection({
 
                   {res.status !== "CANCELLED" ? (
                     <div className="flex flex-wrap gap-2">
-                      {res.targetType === "GARAGE" && res.targetMapId ? (
-                        <Link
-                          href={`/garage?view=map&listingId=${res.targetId}`}
-                          className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-800 transition-colors hover:bg-teal-100"
-                        >
-                          <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>
-                            Ver vaga na planta
-                            {res.targetFloorName
-                              ? ` (${res.targetFloorName})`
-                              : ""}
-                          </span>
-                        </Link>
-                      ) : null}
                       <button
                         type="button"
                         disabled={isBusy}

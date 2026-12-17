@@ -15,13 +15,8 @@ interface FakeListing {
   condominiumId: string;
   authorId: string;
   targetType: ReservationTargetType;
-  garageType?: "MONTHLY" | "DAILY" | "LOAN" | "REQUEST";
   title: string;
   status: ListingStatus;
-  mapId?: string | null;
-  floorName?: string | null;
-  pinX?: number | null;
-  pinY?: number | null;
   expiresAt: Date;
 }
 
@@ -82,26 +77,6 @@ function createFakeReservationsRepo() {
       status: "AVAILABLE",
       expiresAt: new Date("2026-04-01T12:00:00Z"),
     },
-    {
-      id: "33333333-3333-4333-8333-333333333333",
-      condominiumId: "condo-1",
-      authorId: "owner-1",
-      targetType: "GARAGE",
-      garageType: "MONTHLY",
-      title: "Vaga 18 Subsolo 1",
-      status: "AVAILABLE",
-      expiresAt: new Date("2099-01-01T00:00:00Z"),
-    },
-    {
-      id: "44444444-4444-4444-8444-444444444444",
-      condominiumId: "condo-1",
-      authorId: "owner-1",
-      targetType: "GARAGE",
-      garageType: "REQUEST",
-      title: "Procuro vaga coberta",
-      status: "AVAILABLE",
-      expiresAt: new Date("2099-01-01T00:00:00Z"),
-    },
   ];
 
   const reservations: FakeReservation[] = [];
@@ -113,12 +88,6 @@ function createFakeReservationsRepo() {
       ...row,
       targetTitle: listing?.title ?? "Item",
       targetStatus: listing?.status ?? "AVAILABLE",
-      ...(listing?.mapId !== undefined ? { targetMapId: listing.mapId } : {}),
-      ...(listing?.floorName !== undefined
-        ? { targetFloorName: listing.floorName }
-        : {}),
-      ...(listing?.pinX !== undefined ? { targetPinX: listing.pinX } : {}),
-      ...(listing?.pinY !== undefined ? { targetPinY: listing.pinY } : {}),
       createdAt: row.createdAt.toISOString(),
       requester: {
         id: row.requesterId,
@@ -144,9 +113,6 @@ function createFakeReservationsRepo() {
       targetId,
       requesterId,
       now,
-      mapId,
-      pinX,
-      pinY,
     }) {
       const listing = listings.find(
         (l) =>
@@ -177,12 +143,6 @@ function createFakeReservationsRepo() {
 
       // Atomic flip to RESERVED before async yield
       listing.status = "RESERVED";
-      if (targetType === "GARAGE" && mapId && pinX != null && pinY != null) {
-        listing.mapId = mapId;
-        listing.floorName = "Subsolo 1";
-        listing.pinX = pinX;
-        listing.pinY = pinY;
-      }
       seq += 1;
       const created: FakeReservation = {
         id: `res-${seq}`,
@@ -245,12 +205,6 @@ function createFakeReservationsRepo() {
         reservation.status = "CANCELLED";
         if (listing && listing.status === "RESERVED") {
           listing.status = "AVAILABLE";
-          if (listing.targetType === "GARAGE") {
-            listing.mapId = null;
-            listing.floorName = null;
-            listing.pinX = null;
-            listing.pinY = null;
-          }
         }
         return toDto(reservation);
       }
@@ -406,51 +360,6 @@ describe("reservations service", () => {
     ).rejects.toMatchObject({ code: "TARGET_NOT_FOUND", statusCode: 404 });
   });
 
-  it("supports GARAGE REQUEST acceptance transitions and blocks self-acceptance", async () => {
-    const { listings, repository } = createFakeReservationsRepo();
-    const service = createReservationsService(repository, () => validNow);
-
-    const owner = makeActor("owner-1", "condo-1");
-    const resident = makeActor("resident-a", "condo-1");
-    const garageRequestId = "44444444-4444-4444-8444-444444444444";
-
-    await expect(
-      service.createReservation({
-        actor: owner,
-        input: { targetType: "GARAGE", targetId: garageRequestId },
-      }),
-    ).rejects.toMatchObject({
-      code: "CANNOT_RESERVE_OWN_ITEM",
-      statusCode: 400,
-    });
-
-    const accepted = await service.createReservation({
-      actor: resident,
-      input: {
-        targetType: "GARAGE",
-        targetId: garageRequestId,
-        mapId: "55555555-5555-4555-8555-555555555555",
-        pinX: 0.35,
-        pinY: 0.65,
-      },
-    });
-    expect(accepted.targetType).toBe("GARAGE");
-    expect(accepted.targetStatus).toBe("RESERVED");
-    expect(accepted.targetMapId).toBe("55555555-5555-4555-8555-555555555555");
-    expect(accepted.targetPinX).toBe(0.35);
-
-    const cancelled = await service.reviewReservation({
-      actor: owner,
-      reservationId: accepted.id,
-      input: { action: "CANCEL" },
-    });
-    expect(cancelled.targetStatus).toBe("AVAILABLE");
-    expect(listings.find((l) => l.id === garageRequestId)?.status).toBe(
-      "AVAILABLE",
-    );
-    expect(listings.find((l) => l.id === garageRequestId)?.mapId).toBeNull();
-  });
-
   it("allows requester to cancel own reservation and blocks cancelling after owner closes item", async () => {
     const { listings, repository } = createFakeReservationsRepo();
     const service = createReservationsService(repository, () => validNow);
@@ -458,11 +367,11 @@ describe("reservations service", () => {
     const owner = makeActor("owner-1", "condo-1");
     const residentA = makeActor("resident-a", "condo-1");
     const residentB = makeActor("resident-b", "condo-1");
-    const garageOfferId = "33333333-3333-4333-8333-333333333333";
+    const classifiedId = "11111111-1111-4111-8111-111111111111";
 
     const first = await service.createReservation({
       actor: residentA,
-      input: { targetType: "GARAGE", targetId: garageOfferId },
+      input: { targetType: "CLASSIFIED", targetId: classifiedId },
     });
     expect(first.status).toBe("PENDING_OWNER");
 
@@ -473,13 +382,13 @@ describe("reservations service", () => {
     });
     expect(cancelledByRequester.status).toBe("CANCELLED");
     expect(cancelledByRequester.targetStatus).toBe("AVAILABLE");
-    expect(listings.find((l) => l.id === garageOfferId)?.status).toBe(
+    expect(listings.find((l) => l.id === classifiedId)?.status).toBe(
       "AVAILABLE",
     );
 
     const second = await service.createReservation({
       actor: residentB,
-      input: { targetType: "GARAGE", targetId: garageOfferId },
+      input: { targetType: "CLASSIFIED", targetId: classifiedId },
     });
     await service.reviewReservation({
       actor: owner,

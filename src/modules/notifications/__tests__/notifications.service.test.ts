@@ -4,8 +4,7 @@ import type {
   NotificationType,
 } from "@/generated/prisma/client";
 import type { GarageListingDto } from "@/modules/garage/schema";
-import type { ReservationDetailDto } from "@/modules/reservations/schema";
-import type { createReservationsService } from "@/modules/reservations/service";
+import type { createGarageService } from "@/modules/garage/service";
 import type { ServicePostDto } from "@/modules/services/schema";
 import type { ApprovedMembershipContext } from "@/shared/security/guards";
 import type { PushSubscriptionRecord, WebPushSender } from "../push";
@@ -177,6 +176,30 @@ function createFakeNotificationsRepo(
       }
       return toDto(found);
     },
+    async updateGarageRequestNotificationForUser({
+      condominiumId,
+      userId,
+      targetId,
+      responseStatus,
+      readAt,
+    }) {
+      let count = 0;
+      for (const n of notifications) {
+        if (
+          n.condominiumId === condominiumId &&
+          n.userId === userId &&
+          n.type === "GARAGE_LOAN_REQUEST" &&
+          n.targetId === targetId
+        ) {
+          n.responseStatus = responseStatus;
+          if (readAt !== undefined) {
+            n.readAt = readAt;
+          }
+          count += 1;
+        }
+      }
+      return count;
+    },
     async markAllAsReadForUser({ condominiumId, userId, now }) {
       let count = 0;
       for (const n of notifications) {
@@ -257,25 +280,26 @@ describe("notifications service", () => {
   const sampleListing: GarageListingDto = {
     id: "11111111-1111-4111-8111-111111111111",
     condominiumId: "condo-1",
-    authorId: "author-1",
+    requesterId: "author-1",
+    lenderId: null,
     mapId: null,
     floorName: null,
-    type: "REQUEST",
     title: "Vaga para visita hoje à noite",
-    priceCents: null,
     availabilityText: "Hoje (16/12), das 19:00 às 23:00",
     notes: null,
     pinX: null,
     pinY: null,
-    status: "AVAILABLE",
+    status: "OPEN",
+    acceptedAt: null,
     createdAt: new Date().toISOString(),
-    author: {
+    requester: {
       id: "author-1",
       firstName: "Ana",
       block: "Torre A",
       unit: "101",
       whatsappMasked: "(11) 9****-**11",
     },
+    lender: null,
   };
 
   it("notifies only opted-in approved neighbors in the same condominium and cleans expired push endpoints", async () => {
@@ -378,38 +402,25 @@ describe("notifications service", () => {
       },
     ]);
 
-    const fakeReservation: ReservationDetailDto = {
-      id: "res-1",
-      condominiumId: "condo-1",
-      targetType: "GARAGE",
-      targetId: sampleListing.id,
-      targetTitle: sampleListing.title,
-      targetStatus: "RESERVED",
-      requesterId: "neighbor-1",
-      ownerId: "author-1",
-      status: "PENDING_OWNER",
-      createdAt: new Date().toISOString(),
-      requester: {
+    const acceptedListing: GarageListingDto = {
+      ...sampleListing,
+      lenderId: "neighbor-1",
+      status: "ACCEPTED",
+      acceptedAt: new Date().toISOString(),
+      lender: {
         id: "neighbor-1",
         firstName: "Bruno",
         block: "Torre B",
         unit: "302",
         whatsappMasked: "(11) 9****-**22",
       },
-      owner: {
-        id: "author-1",
-        firstName: "Ana",
-        block: "Torre A",
-        unit: "101",
-        whatsappMasked: "(11) 9****-**11",
-      },
     };
 
-    const fakeReservationsService = {
-      async createReservation() {
-        return fakeReservation;
+    const fakeGarageService = {
+      async acceptLoan() {
+        return acceptedListing;
       },
-    } as unknown as ReturnType<typeof createReservationsService>;
+    } as unknown as ReturnType<typeof createGarageService>;
 
     const service = createNotificationsService({
       repo: repository,
@@ -422,7 +433,7 @@ describe("notifications service", () => {
           expiredEndpoints: [],
         }),
       },
-      reservationsService: fakeReservationsService,
+      garageService: fakeGarageService,
     });
 
     await service.notifyGarageRequestCreated({
@@ -455,14 +466,15 @@ describe("notifications service", () => {
     });
     expect(declined.notification.responseStatus).toBe("DECLINED");
 
-    // neighbor-1 accepts own notification -> creates reservation + notifies author
+    // neighbor-1 accepts own notification -> accepts loan + notifies requester
     const accepted = await service.respondToNotification({
       actor: makeActor("neighbor-1", "condo-1"),
       notificationId: n1?.id ?? "",
       input: { action: "ACCEPT" },
     });
     expect(accepted.notification.responseStatus).toBe("ACCEPTED");
-    expect(accepted.reservation?.id).toBe("res-1");
+    expect(accepted.listing?.id).toBe(sampleListing.id);
+    expect(accepted.listing?.status).toBe("ACCEPTED");
 
     const authorNotif = notifications.find(
       (n) => n.userId === "author-1" && n.type === "GARAGE_LOAN_ACCEPTED",
@@ -627,47 +639,36 @@ describe("notifications service", () => {
       },
     });
 
-    const cancelledReservation: ReservationDetailDto = {
-      id: "res-cancel-1",
-      condominiumId: "condo-1",
-      targetType: "GARAGE",
-      targetId: sampleListing.id,
-      targetTitle: sampleListing.title,
-      targetStatus: "AVAILABLE",
-      requesterId: "lender-1",
-      ownerId: "requester-1",
-      status: "CANCELLED",
-      createdAt: new Date().toISOString(),
-      requester: {
+    await service.notifyGarageLoanCancelled({
+      actor: makeActor("lender-1", "condo-1"),
+      listing: sampleListing,
+      previousLenderId: "lender-1",
+      previousLender: {
         id: "lender-1",
         firstName: "Carlos",
         block: "Torre B",
         unit: "204",
         whatsappMasked: "(11) 9****-**44",
       },
-      owner: {
-        id: "requester-1",
-        firstName: "Ana",
-        block: "Torre A",
-        unit: "101",
-        whatsappMasked: "(11) 9****-**11",
-      },
-    };
-
-    await service.notifyGarageOfferCancelled({
-      actor: makeActor("lender-1", "condo-1"),
-      reservation: cancelledReservation,
     });
 
     const requesterWarning = notifications.find(
-      (n) => n.userId === "requester-1" && n.type === "GARAGE_LOAN_CANCELLED",
+      (n) => n.userId === "author-1" && n.type === "GARAGE_LOAN_CANCELLED",
     );
     expect(requesterWarning).toBeDefined();
     expect(requesterWarning?.body).toContain("não está mais reservada");
 
-    await service.notifyGarageOfferCancelled({
-      actor: makeActor("requester-1", "condo-1"),
-      reservation: cancelledReservation,
+    await service.notifyGarageLoanCancelled({
+      actor: makeActor("author-1", "condo-1"),
+      listing: sampleListing,
+      previousLenderId: "lender-1",
+      previousLender: {
+        id: "lender-1",
+        firstName: "Carlos",
+        block: "Torre B",
+        unit: "204",
+        whatsappMasked: "(11) 9****-**44",
+      },
     });
 
     const lenderNotice = notifications.find(

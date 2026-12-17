@@ -18,11 +18,10 @@ enum MembershipStatus {
   REJECTED
 }
 
-enum GarageListingType {
-  MONTHLY
-  DAILY
-  LOAN
-  REQUEST
+enum GarageLoanStatus {
+  OPEN
+  ACCEPTED
+  COMPLETED
 }
 
 enum ListingStatus {
@@ -64,7 +63,6 @@ enum ServicePostStatus {
 }
 
 enum ReservationTargetType {
-  GARAGE
   CLASSIFIED
 }
 
@@ -148,23 +146,25 @@ model GarageMap {
 }
 
 model GarageListing {
-  id               String            @id @default(uuid())
+  id               String           @id @default(uuid())
   condominiumId    String
-  authorId         String
+  requesterId      String
+  lenderId         String?
   mapId            String?
-  type             GarageListingType
   title            String
-  priceCents       Int?
   availabilityText String
   notes            String?
   pinX             Float?
   pinY             Float?
-  status           ListingStatus     @default(AVAILABLE)
-  createdAt        DateTime          @default(now())
+  status           GarageLoanStatus @default(OPEN)
+  acceptedAt       DateTime?
+  createdAt        DateTime         @default(now())
 
   map GarageMap? @relation(fields: [mapId], references: [id])
 
-  @@index([condominiumId, status, type])
+  @@index([condominiumId, status])
+  @@index([condominiumId, requesterId])
+  @@index([condominiumId, lenderId])
 }
 
 model ClassifiedItem {

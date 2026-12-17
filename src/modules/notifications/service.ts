@@ -1,6 +1,8 @@
-import type { GarageListingDto } from "@/modules/garage/schema";
-import type { ReservationDetailDto } from "@/modules/reservations/schema";
-import { createReservationsService } from "@/modules/reservations/service";
+import type {
+  GarageListingDto,
+  GarageParticipantDto,
+} from "@/modules/garage/schema";
+import { createGarageService } from "@/modules/garage/service";
 import { SERVICE_CATEGORY_LABELS } from "@/modules/services/categories";
 import type { ServicePostDto } from "@/modules/services/schema";
 import { AppError } from "@/shared/http/errors";
@@ -22,15 +24,14 @@ import {
 export interface NotificationsServiceDeps {
   repo?: NotificationsRepository;
   pushSender?: WebPushSender;
-  reservationsService?: ReturnType<typeof createReservationsService>;
+  garageService?: ReturnType<typeof createGarageService>;
   nowFn?: () => Date;
 }
 
 export function createNotificationsService(deps?: NotificationsServiceDeps) {
   const getRepo = () => deps?.repo ?? createNotificationsRepository();
   const getPushSender = () => deps?.pushSender ?? createWebPushSender();
-  const getReservationsService = () =>
-    deps?.reservationsService ?? createReservationsService();
+  const getGarageService = () => deps?.garageService ?? createGarageService();
   const nowFn = deps?.nowFn ?? (() => new Date());
 
   return {
@@ -143,7 +144,7 @@ export function createNotificationsService(deps?: NotificationsServiceDeps) {
         return { notifiedCount: 0, pushSent: 0 };
       }
 
-      const title = `${params.listing.author.firstName} (${params.listing.author.block} • ${params.listing.author.unit}) precisa de uma vaga`;
+      const title = `${params.listing.requester.firstName} (${params.listing.requester.block} • ${params.listing.requester.unit}) precisa de uma vaga`;
       const body = `${params.listing.title} — ${params.listing.availabilityText}`;
 
       const notifiedCount = await repo.createManyNotifications(
@@ -181,35 +182,53 @@ export function createNotificationsService(deps?: NotificationsServiceDeps) {
       return { notifiedCount, pushSent };
     },
 
-    async notifyGarageRequestAccepted(params: {
+    async notifyGarageLoanAccepted(params: {
       actor: ApprovedMembershipContext;
-      reservation: ReservationDetailDto;
+      listing: GarageListingDto;
     }): Promise<{ pushSent: number }> {
       const repo = getRepo();
       const pushSender = getPushSender();
+      const now = nowFn();
 
-      const title = `${params.reservation.requester.firstName} (${params.reservation.requester.block} • ${params.reservation.requester.unit}) ofereceu uma vaga!`;
-      const floorHint = params.reservation.targetFloorName
-        ? ` Local marcado na planta: ${params.reservation.targetFloorName}.`
+      const lenderFirstName =
+        params.listing.lender?.firstName ??
+        (params.actor.user.fullName.trim().split(/\s+/)[0] || "Morador");
+      const lenderBlock =
+        params.listing.lender?.block ?? params.actor.membership.block;
+      const lenderUnit =
+        params.listing.lender?.unit ?? params.actor.membership.unit;
+      const lenderId = params.listing.lenderId ?? params.actor.user.id;
+
+      await repo.updateGarageRequestNotificationForUser({
+        condominiumId: params.actor.condominiumId,
+        userId: lenderId,
+        targetId: params.listing.id,
+        responseStatus: "ACCEPTED",
+        readAt: now,
+      });
+
+      const title = `${lenderFirstName} (${lenderBlock} • ${lenderUnit}) emprestou uma vaga para você!`;
+      const floorHint = params.listing.floorName
+        ? ` Local marcado na planta: ${params.listing.floorName}.`
         : "";
-      const body = `Para o pedido "${params.reservation.targetTitle}".${floorHint} Combine os detalhes pelo WhatsApp.`;
-      const targetUrl = params.reservation.targetMapId
-        ? `/garage?view=map&listingId=${params.reservation.targetId}`
-        : "/profile";
+      const body = `Seu pedido "${params.listing.title}" foi confirmado.${floorHint} Combine os detalhes pelo WhatsApp.`;
+      const targetUrl = params.listing.mapId
+        ? `/garage?view=map&listingId=${params.listing.id}`
+        : "/garage";
 
       await repo.createNotification({
         condominiumId: params.actor.condominiumId,
-        userId: params.reservation.ownerId,
+        userId: params.listing.requesterId,
         type: "GARAGE_LOAN_ACCEPTED",
         title,
         body,
-        targetId: params.reservation.targetId,
+        targetId: params.listing.id,
       });
 
       let pushSent = 0;
       if (pushSender.isConfigured()) {
         const subscriptions = await repo.listPushSubscriptionsByUserIds([
-          params.reservation.ownerId,
+          params.listing.requesterId,
         ]);
         const result = await pushSender.sendToSubscriptions({
           subscriptions,
@@ -217,7 +236,7 @@ export function createNotificationsService(deps?: NotificationsServiceDeps) {
             title,
             body,
             url: targetUrl,
-            tag: `garage-accepted-${params.reservation.id}`,
+            tag: `garage-accepted-${params.listing.id}`,
           },
         });
         pushSent = result.sent;
@@ -231,26 +250,34 @@ export function createNotificationsService(deps?: NotificationsServiceDeps) {
       return { pushSent };
     },
 
-    async notifyGarageOfferCancelled(params: {
+    async notifyGarageLoanCancelled(params: {
       actor: ApprovedMembershipContext;
-      reservation: ReservationDetailDto;
+      listing: GarageListingDto;
+      previousLenderId: string;
+      previousLender: GarageParticipantDto;
     }): Promise<{ pushSent: number }> {
       const repo = getRepo();
       const pushSender = getPushSender();
 
-      const lenderCancelled =
-        params.actor.user.id === params.reservation.requesterId;
+      const lenderCancelled = params.actor.user.id === params.previousLenderId;
       const recipientId = lenderCancelled
-        ? params.reservation.ownerId
-        : params.reservation.requesterId;
+        ? params.listing.requesterId
+        : params.previousLenderId;
+
+      await repo.updateGarageRequestNotificationForUser({
+        condominiumId: params.actor.condominiumId,
+        userId: params.previousLenderId,
+        targetId: params.listing.id,
+        responseStatus: lenderCancelled ? "DECLINED" : "PENDING",
+      });
 
       const title = lenderCancelled
-        ? `${params.reservation.requester.firstName} (${params.reservation.requester.block} • ${params.reservation.requester.unit}) cancelou o empréstimo da vaga`
-        : `${params.reservation.owner.firstName} (${params.reservation.owner.block} • ${params.reservation.owner.unit}) cancelou o empréstimo`;
+        ? `${params.previousLender.firstName} (${params.previousLender.block} • ${params.previousLender.unit}) cancelou o empréstimo da vaga`
+        : `${params.listing.requester.firstName} (${params.listing.requester.block} • ${params.listing.requester.unit}) cancelou o empréstimo`;
 
       const body = lenderCancelled
-        ? `Atenção: a vaga para "${params.reservation.targetTitle}" não está mais reservada. Seu pedido voltou a ficar em aberto para outros vizinhos.`
-        : `O empréstimo para "${params.reservation.targetTitle}" foi cancelado. Sua vaga está liberada.`;
+        ? `Atenção: a vaga para "${params.listing.title}" não está mais reservada. Seu pedido voltou a ficar em aberto para outros vizinhos.`
+        : `O empréstimo para "${params.listing.title}" foi cancelado. Sua vaga está liberada.`;
 
       await repo.createNotification({
         condominiumId: params.actor.condominiumId,
@@ -258,7 +285,7 @@ export function createNotificationsService(deps?: NotificationsServiceDeps) {
         type: "GARAGE_LOAN_CANCELLED",
         title,
         body,
-        targetId: params.reservation.targetId,
+        targetId: params.listing.id,
       });
 
       let pushSent = 0;
@@ -272,7 +299,7 @@ export function createNotificationsService(deps?: NotificationsServiceDeps) {
             title,
             body,
             url: "/garage",
-            tag: `garage-cancelled-${params.reservation.id}`,
+            tag: `garage-cancelled-${params.listing.id}`,
           },
         });
         pushSent = result.sent;
@@ -410,7 +437,7 @@ export function createNotificationsService(deps?: NotificationsServiceDeps) {
       input: unknown;
     }): Promise<{
       notification: NotificationItemDto;
-      reservation?: ReservationDetailDto;
+      listing?: GarageListingDto;
     }> {
       const parsed = respondNotificationInputSchema.parse(params.input);
       const repo = getRepo();
@@ -462,11 +489,10 @@ export function createNotificationsService(deps?: NotificationsServiceDeps) {
         );
       }
 
-      const reservation = await getReservationsService().createReservation({
+      const listing = await getGarageService().acceptLoan({
         actor: params.actor,
+        id: existing.targetId,
         input: {
-          targetType: "GARAGE",
-          targetId: existing.targetId,
           mapId: parsed.mapId ?? null,
           pinX: parsed.pinX ?? null,
           pinY: parsed.pinY ?? null,
@@ -483,14 +509,14 @@ export function createNotificationsService(deps?: NotificationsServiceDeps) {
         },
       });
 
-      await this.notifyGarageRequestAccepted({
+      await this.notifyGarageLoanAccepted({
         actor: params.actor,
-        reservation,
+        listing,
       }).catch(() => undefined);
 
       return {
         notification: updated ?? existing,
-        reservation,
+        listing,
       };
     },
   };

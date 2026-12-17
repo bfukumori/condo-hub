@@ -6,7 +6,7 @@ export async function GET() {
   try {
     const actor = await requireApprovedMembership();
     const service = createGarageService();
-    const listings = await service.listMyListings({ actor });
+    const listings = await service.listMyLoans({ actor });
 
     return jsonOk({ listings });
   } catch (error) {

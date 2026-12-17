@@ -8,13 +8,12 @@ export async function GET(request: Request) {
   try {
     const actor = await requireApprovedMembership();
     const url = new URL(request.url);
-    const type = url.searchParams.get("type") ?? undefined;
     const mapId = url.searchParams.get("mapId") ?? undefined;
 
     const service = createGarageService();
-    const listings = await service.listActiveListings({
+    const listings = await service.listBoardLoans({
       actor,
-      query: { type, mapId },
+      query: { mapId },
     });
 
     return jsonOk({ listings });
@@ -36,11 +35,9 @@ export async function POST(request: Request) {
       input: body,
     });
 
-    if (listing.type === "REQUEST") {
-      await createNotificationsService()
-        .notifyGarageRequestCreated({ actor, listing })
-        .catch(() => undefined);
-    }
+    await createNotificationsService()
+      .notifyGarageRequestCreated({ actor, listing })
+      .catch(() => undefined);
 
     return jsonOk({ listing }, 201);
   } catch (error) {

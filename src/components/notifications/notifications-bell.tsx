@@ -300,7 +300,11 @@ export function NotificationsBell() {
           ) {
             return {
               ...item,
-              target: { ...item.target, status: "RESERVED" },
+              target: {
+                ...item.target,
+                status: "ACCEPTED",
+                lenderId: updated.userId,
+              },
             };
           }
           return item;
@@ -477,11 +481,12 @@ export function NotificationsBell() {
               {notifications.map((item) => {
                 const isBusy = busyId === item.id;
                 const isLoanRequest = item.type === "GARAGE_LOAN_REQUEST";
-                const isAvailable = item.target?.status === "AVAILABLE";
+                const isOpen = item.target?.status === "OPEN";
                 const canRespond =
-                  isLoanRequest &&
-                  item.responseStatus === "PENDING" &&
-                  isAvailable;
+                  isLoanRequest && item.responseStatus === "PENDING" && isOpen;
+                const isUserLender =
+                  Boolean(item.target?.lenderId) &&
+                  item.target?.lenderId === item.userId;
 
                 const isCancelledNotice = item.type === "GARAGE_LOAN_CANCELLED";
 
@@ -538,14 +543,14 @@ export function NotificationsBell() {
                             Não posso
                           </button>
                         </div>
-                      ) : item.responseStatus === "ACCEPTED" ? (
+                      ) : isUserLender && item.target?.status === "ACCEPTED" ? (
                         <div className="space-y-2">
                           <div className="flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800">
                             <CheckCircle2
                               className="h-4 w-4 shrink-0"
                               aria-hidden="true"
                             />
-                            <span>Você aceitou emprestar sua vaga</span>
+                            <span>Você emprestou sua vaga</span>
                           </div>
                           {item.target ? (
                             <button
@@ -557,10 +562,11 @@ export function NotificationsBell() {
                                   targetType: "GARAGE",
                                   targetId: target.id,
                                   title: target.title,
-                                  authorFirstName: target.authorFirstName,
-                                  block: target.authorBlock,
-                                  unit: target.authorUnit,
-                                  whatsappMasked: target.authorWhatsappMasked,
+                                  authorFirstName: target.requesterFirstName,
+                                  block: target.requesterBlock,
+                                  unit: target.requesterUnit,
+                                  whatsappMasked:
+                                    target.requesterWhatsappMasked,
                                 });
                               }}
                               className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
@@ -573,13 +579,26 @@ export function NotificationsBell() {
                             </button>
                           ) : null}
                         </div>
+                      ) : isUserLender &&
+                        item.target?.status === "COMPLETED" ? (
+                        <div className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700">
+                          <CheckCircle2
+                            className="h-4 w-4 shrink-0 text-teal-700"
+                            aria-hidden="true"
+                          />
+                          <span>Empréstimo concluído</span>
+                        </div>
                       ) : item.responseStatus === "DECLINED" ? (
                         <p className="text-[11px] font-medium text-slate-500">
                           Você optou por não responder a este pedido.
                         </p>
+                      ) : item.target?.status === "ACCEPTED" ? (
+                        <p className="rounded-xl bg-slate-100 px-3 py-2 text-center text-[11px] font-medium text-slate-600">
+                          Outro morador já emprestou uma vaga para este pedido.
+                        </p>
                       ) : (
                         <p className="rounded-xl bg-slate-100 px-3 py-2 text-center text-[11px] font-medium text-slate-600">
-                          Outro morador já ofereceu uma vaga para este pedido.
+                          Este pedido de vaga foi encerrado.
                         </p>
                       )
                     ) : item.type === "SERVICE_REQUEST" ? (
@@ -676,40 +695,73 @@ export function NotificationsBell() {
                         ) : null}
                       </div>
                     ) : (
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-3">
-                          {item.target?.mapId && item.targetId ? (
+                      <div className="space-y-2">
+                        {item.target?.status === "ACCEPTED" &&
+                        item.target.lenderId &&
+                        item.target.lenderFirstName ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const target = item.target;
+                              if (!target?.lenderFirstName) return;
+                              if (!item.readAt) {
+                                void handleRespond(item, "READ");
+                              }
+                              setContactTarget({
+                                targetType: "GARAGE",
+                                targetId: target.id,
+                                title: target.title,
+                                authorFirstName: target.lenderFirstName,
+                                block: target.lenderBlock ?? "-",
+                                unit: target.lenderUnit ?? "-",
+                                whatsappMasked:
+                                  target.lenderWhatsappMasked ?? "",
+                              });
+                            }}
+                            className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+                          >
+                            <MessageCircle
+                              className="h-3.5 w-3.5"
+                              aria-hidden="true"
+                            />
+                            <span>Chamar no WhatsApp</span>
+                          </button>
+                        ) : null}
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-3">
+                            {item.target?.mapId && item.targetId ? (
+                              <Link
+                                href={`/garage?view=map&listingId=${item.targetId}`}
+                                onClick={() => dialogRef.current?.close()}
+                                className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 underline underline-offset-2"
+                              >
+                                <MapPin
+                                  className="h-3.5 w-3.5"
+                                  aria-hidden="true"
+                                />
+                                <span>Ver vaga na planta</span>
+                              </Link>
+                            ) : null}
                             <Link
-                              href={`/garage?view=map&listingId=${item.targetId}`}
+                              href="/garage"
                               onClick={() => dialogRef.current?.close()}
                               className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 underline underline-offset-2"
                             >
-                              <MapPin
-                                className="h-3.5 w-3.5"
-                                aria-hidden="true"
-                              />
-                              <span>Ver vaga na planta</span>
+                              <span>Ver na Garagem</span>
                             </Link>
+                          </div>
+                          {!item.readAt ? (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleRespond(item, "READ")}
+                              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100"
+                            >
+                              <Check className="h-3 w-3" aria-hidden="true" />
+                              <span>Lida</span>
+                            </button>
                           ) : null}
-                          <Link
-                            href="/profile"
-                            onClick={() => dialogRef.current?.close()}
-                            className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 underline underline-offset-2"
-                          >
-                            <span>Ver no Perfil</span>
-                          </Link>
                         </div>
-                        {!item.readAt ? (
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => handleRespond(item, "READ")}
-                            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100"
-                          >
-                            <Check className="h-3 w-3" aria-hidden="true" />
-                            <span>Lida</span>
-                          </button>
-                        ) : null}
                       </div>
                     )}
                   </li>
@@ -731,9 +783,9 @@ export function NotificationsBell() {
                   acceptingNotif.target?.availabilityText ??
                   acceptingNotif.body,
                 requesterName:
-                  acceptingNotif.target?.authorFirstName ?? "Morador",
+                  acceptingNotif.target?.requesterFirstName ?? "Morador",
                 requesterUnit: acceptingNotif.target
-                  ? `${acceptingNotif.target.authorBlock} • ${acceptingNotif.target.authorUnit}`
+                  ? `${acceptingNotif.target.requesterBlock} • ${acceptingNotif.target.requesterUnit}`
                   : "",
               }
             : null

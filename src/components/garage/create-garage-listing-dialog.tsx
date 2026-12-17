@@ -212,14 +212,9 @@ export function CreateGarageListingDialog({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          type: "REQUEST",
           title,
-          priceCents: null,
           availabilityText: schedulePreview,
           notes: notes.trim().length > 0 ? notes.trim() : null,
-          mapId: null,
-          pinX: null,
-          pinY: null,
         }),
       });
 

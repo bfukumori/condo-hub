@@ -1,34 +1,33 @@
 import { describe, expect, it } from "vitest";
 import { ZodError } from "zod";
-import type {
-  GarageListingType,
-  ListingStatus,
-} from "@/generated/prisma/client";
+import type { GarageLoanStatus } from "@/generated/prisma/client";
+import { AppError } from "@/shared/http/errors";
 import type {
   ApprovedMembershipContext,
   CondominiumAdminContext,
 } from "@/shared/security/guards";
 import type { GarageRepository } from "../repository";
 import {
-  createGarageListingInputSchema,
+  acceptGarageLoanInputSchema,
   type GarageListingDto,
   type GarageMapDto,
+  type GarageParticipantDto,
 } from "../schema";
 import { createGarageService } from "../service";
 
 interface StoredListing {
   id: string;
   condominiumId: string;
-  authorId: string;
+  requesterId: string;
+  lenderId: string | null;
   mapId: string | null;
-  type: GarageListingType;
   title: string;
-  priceCents: number | null;
   availabilityText: string;
   notes: string | null;
   pinX: number | null;
   pinY: number | null;
-  status: ListingStatus;
+  status: GarageLoanStatus;
+  acceptedAt: Date | null;
   createdAt: Date;
 }
 
@@ -42,7 +41,7 @@ function makeActor(params: {
     user: {
       id: params.userId,
       email: `${params.userId}@test.com`,
-      fullName: "Carlos Souza",
+      fullName: `Morador ${params.userId}`,
       whatsappMasked: "(11) 9****-**89",
     },
     membership: {
@@ -59,6 +58,16 @@ function makeActor(params: {
   };
 }
 
+function makeParticipant(id: string): GarageParticipantDto {
+  return {
+    id,
+    firstName: id,
+    block: "Torre A",
+    unit: "101",
+    whatsappMasked: "(11) 9****-**89",
+  };
+}
+
 function createFakeGarageRepo() {
   const maps: GarageMapDto[] = [];
   const listings: StoredListing[] = [];
@@ -67,16 +76,22 @@ function createFakeGarageRepo() {
   function toListingDto(row: StoredListing): GarageListingDto {
     const map = row.mapId ? maps.find((m) => m.id === row.mapId) : null;
     return {
-      ...row,
+      id: row.id,
+      condominiumId: row.condominiumId,
+      requesterId: row.requesterId,
+      lenderId: row.lenderId,
+      mapId: row.mapId,
       floorName: map?.floorName ?? null,
+      title: row.title,
+      availabilityText: row.availabilityText,
+      notes: row.notes,
+      pinX: row.pinX,
+      pinY: row.pinY,
+      status: row.status,
+      acceptedAt: row.acceptedAt ? row.acceptedAt.toISOString() : null,
       createdAt: row.createdAt.toISOString(),
-      author: {
-        id: row.authorId,
-        firstName: "Carlos",
-        block: "Torre A",
-        unit: "101",
-        whatsappMasked: "(11) 9****-**89",
-      },
+      requester: makeParticipant(row.requesterId),
+      lender: row.lenderId ? makeParticipant(row.lenderId) : null,
     };
   }
 
@@ -121,28 +136,43 @@ function createFakeGarageRepo() {
       seq += 1;
       const created: StoredListing = {
         id: `20000000-0000-4000-8000-00000000000${seq}`,
-        ...input,
-        status: "AVAILABLE",
+        condominiumId: input.condominiumId,
+        requesterId: input.requesterId,
+        lenderId: null,
+        mapId: null,
+        title: input.title,
+        availabilityText: input.availabilityText,
+        notes: input.notes,
+        pinX: null,
+        pinY: null,
+        status: "OPEN",
+        acceptedAt: null,
         createdAt: new Date(),
       };
       listings.push(created);
       return toListingDto(created);
     },
-    async listActiveListingsByCondominium({ condominiumId, type, mapId }) {
+    async listVisibleBoardLoans({ condominiumId, viewerUserId, mapId }) {
       return listings
         .filter((l) => {
           if (l.condominiumId !== condominiumId) return false;
-          if (l.status === "CLOSED") return false;
-          if (type && l.type !== type) return false;
           if (mapId && l.mapId !== mapId) return false;
-          return true;
+          if (l.status === "OPEN") return true;
+          if (l.status === "ACCEPTED") {
+            return (
+              l.requesterId === viewerUserId || l.lenderId === viewerUserId
+            );
+          }
+          return false;
         })
         .map(toListingDto);
     },
-    async listByAuthorInCondominium({ condominiumId, authorId }) {
+    async listLoansByParticipant({ condominiumId, userId }) {
       return listings
         .filter(
-          (l) => l.condominiumId === condominiumId && l.authorId === authorId,
+          (l) =>
+            l.condominiumId === condominiumId &&
+            (l.requesterId === userId || l.lenderId === userId),
         )
         .map(toListingDto);
     },
@@ -152,41 +182,138 @@ function createFakeGarageRepo() {
       );
       return found ? toListingDto(found) : null;
     },
-    async updateListingStatusByAuthorInCondominium({
+    async updateOpenListingByRequester({
       id,
       condominiumId,
-      authorId,
-      status,
-    }) {
-      const found = listings.find(
-        (l) =>
-          l.id === id &&
-          l.condominiumId === condominiumId &&
-          l.authorId === authorId,
-      );
-      if (!found) return null;
-      found.status = status;
-      return toListingDto(found);
-    },
-    async updateListingByAuthorInCondominium({
-      id,
-      condominiumId,
-      authorId,
+      requesterId,
       data,
     }) {
       const found = listings.find(
         (l) =>
           l.id === id &&
           l.condominiumId === condominiumId &&
-          l.authorId === authorId,
+          l.requesterId === requesterId &&
+          l.status === "OPEN",
       );
       if (!found) return null;
       if (data.title !== undefined) found.title = data.title;
-      if (data.priceCents !== undefined) found.priceCents = data.priceCents;
       if (data.availabilityText !== undefined)
         found.availabilityText = data.availabilityText;
       if (data.notes !== undefined) found.notes = data.notes;
-      if (data.status !== undefined) found.status = data.status;
+      return toListingDto(found);
+    },
+    async acceptLoanAtomically({
+      id,
+      condominiumId,
+      lenderId,
+      now,
+      mapId,
+      pinX,
+      pinY,
+    }) {
+      const found = listings.find(
+        (l) => l.id === id && l.condominiumId === condominiumId,
+      );
+      if (!found) {
+        throw new AppError(
+          "GARAGE_LISTING_NOT_FOUND",
+          404,
+          "Pedido não encontrado.",
+        );
+      }
+      if (found.requesterId === lenderId) {
+        throw new AppError(
+          "CANNOT_ACCEPT_OWN_REQUEST",
+          400,
+          "Você não pode aceitar a própria solicitação.",
+        );
+      }
+      if (found.status !== "OPEN") {
+        throw new AppError(
+          "ITEM_NOT_AVAILABLE",
+          409,
+          "Este pedido já foi atendido.",
+        );
+      }
+      if (mapId) {
+        const map = maps.find(
+          (m) => m.id === mapId && m.condominiumId === condominiumId,
+        );
+        if (!map) {
+          throw new AppError(
+            "GARAGE_MAP_NOT_FOUND",
+            404,
+            "Planta não encontrada.",
+          );
+        }
+      }
+      found.status = "ACCEPTED";
+      found.lenderId = lenderId;
+      found.acceptedAt = now;
+      found.mapId = mapId;
+      found.pinX = pinX;
+      found.pinY = pinY;
+      return toListingDto(found);
+    },
+    async cancelAcceptedLoanAtomically({ id, condominiumId, actorUserId }) {
+      const found = listings.find(
+        (l) => l.id === id && l.condominiumId === condominiumId,
+      );
+      if (!found) {
+        throw new AppError(
+          "GARAGE_LISTING_NOT_FOUND",
+          404,
+          "Pedido não encontrado.",
+        );
+      }
+      if (found.requesterId !== actorUserId && found.lenderId !== actorUserId) {
+        throw new AppError("FORBIDDEN", 403, "Sem permissão.");
+      }
+      if (found.status !== "ACCEPTED" || !found.lenderId) {
+        throw new AppError(
+          "LOAN_NOT_ACCEPTED",
+          409,
+          "Empréstimo não está aceito.",
+        );
+      }
+      const previousLenderId = found.lenderId;
+      found.status = "OPEN";
+      found.lenderId = null;
+      found.acceptedAt = null;
+      found.mapId = null;
+      found.pinX = null;
+      found.pinY = null;
+      return {
+        listing: toListingDto(found),
+        previousLenderId,
+        previousLender: makeParticipant(previousLenderId),
+      };
+    },
+    async completeLoanAtomically({ id, condominiumId, actorUserId }) {
+      const found = listings.find(
+        (l) => l.id === id && l.condominiumId === condominiumId,
+      );
+      if (!found) {
+        throw new AppError(
+          "GARAGE_LISTING_NOT_FOUND",
+          404,
+          "Pedido não encontrado.",
+        );
+      }
+      if (found.status === "COMPLETED") {
+        throw new AppError("LOAN_ALREADY_COMPLETED", 409, "Já concluído.");
+      }
+      if (found.status === "OPEN" && found.requesterId !== actorUserId) {
+        throw new AppError("FORBIDDEN", 403, "Sem permissão.");
+      }
+      if (
+        found.status === "ACCEPTED" &&
+        found.requesterId !== actorUserId &&
+        found.lenderId !== actorUserId
+      ) {
+        throw new AppError("FORBIDDEN", 403, "Sem permissão.");
+      }
+      found.status = "COMPLETED";
       return toListingDto(found);
     },
   };
@@ -194,13 +321,9 @@ function createFakeGarageRepo() {
   return { maps, listings, repository };
 }
 
-describe("garage schemas and service", () => {
-  it("validates normalized pinX and pinY coordinates between 0.0 and 1.0", () => {
-    const valid = createGarageListingInputSchema.parse({
-      type: "MONTHLY",
-      title: "Vaga 12 Subsolo 1",
-      priceCents: 25000,
-      availabilityText: "Imediato",
+describe("garage loans schema and service", () => {
+  it("validates normalized pinX and pinY coordinates when accepting a loan", () => {
+    const valid = acceptGarageLoanInputSchema.parse({
       mapId: "10000000-0000-4000-8000-000000000001",
       pinX: 0,
       pinY: 1,
@@ -209,11 +332,7 @@ describe("garage schemas and service", () => {
     expect(valid.pinY).toBe(1);
 
     expect(() =>
-      createGarageListingInputSchema.parse({
-        type: "MONTHLY",
-        title: "Vaga inválida X < 0",
-        priceCents: 25000,
-        availabilityText: "Imediato",
+      acceptGarageLoanInputSchema.parse({
         mapId: "10000000-0000-4000-8000-000000000001",
         pinX: -0.01,
         pinY: 0.5,
@@ -221,11 +340,7 @@ describe("garage schemas and service", () => {
     ).toThrow(ZodError);
 
     expect(() =>
-      createGarageListingInputSchema.parse({
-        type: "MONTHLY",
-        title: "Vaga inválida Y > 1",
-        priceCents: 25000,
-        availabilityText: "Imediato",
+      acceptGarageLoanInputSchema.parse({
         mapId: "10000000-0000-4000-8000-000000000001",
         pinX: 0.5,
         pinY: 1.05,
@@ -233,39 +348,35 @@ describe("garage schemas and service", () => {
     ).toThrow(ZodError);
 
     expect(() =>
-      createGarageListingInputSchema.parse({
-        type: "MONTHLY",
-        title: "Mapa sem pino",
-        priceCents: 25000,
-        availabilityText: "Imediato",
+      acceptGarageLoanInputSchema.parse({
         mapId: "10000000-0000-4000-8000-000000000001",
-      }),
-    ).toThrow(ZodError);
-
-    expect(() =>
-      createGarageListingInputSchema.parse({
-        type: "LOAN",
-        title: "Empréstimo com valor",
-        priceCents: 5000,
-        availabilityText: "Finais de semana",
       }),
     ).toThrow(ZodError);
   });
 
-  it("isolates garage maps and listings by condominiumId and manages status transitions", async () => {
+  it("enforces board visibility (OPEN for all, ACCEPTED only for involved) and atomic accept/cancel/complete", async () => {
     const { repository } = createFakeGarageRepo();
-    const service = createGarageService(repository);
+    const fixedNow = new Date("2026-12-16T20:00:00Z");
+    const service = createGarageService(repository, () => fixedNow);
 
     const adminCondoA = makeActor({
       userId: "admin-a",
       condominiumId: "condo-a",
       role: "ADMIN",
     });
-    const residentCondoA = makeActor({
-      userId: "res-a",
+    const requester = makeActor({
+      userId: "requester-a",
       condominiumId: "condo-a",
     });
-    const residentCondoB = makeActor({
+    const lender = makeActor({
+      userId: "lender-a",
+      condominiumId: "condo-a",
+    });
+    const bystander = makeActor({
+      userId: "bystander-a",
+      condominiumId: "condo-a",
+    });
+    const otherCondoResident = makeActor({
       userId: "res-b",
       condominiumId: "condo-b",
     });
@@ -278,70 +389,108 @@ describe("garage schemas and service", () => {
       },
     });
 
-    // Condo B resident cannot see Condo A maps or pin a listing on Condo A's map
-    expect(await service.listMaps({ actor: residentCondoB })).toHaveLength(0);
-    await expect(
-      service.createListing({
-        actor: residentCondoB,
-        input: {
-          type: "DAILY",
-          title: "Vaga cruzada",
-          priceCents: 3000,
-          availabilityText: "Hoje",
-          mapId: mapA.id,
-          pinX: 0.4,
-          pinY: 0.6,
-        },
-      }),
-    ).rejects.toMatchObject({ code: "GARAGE_MAP_NOT_FOUND", statusCode: 404 });
-
-    // Condo A resident creates listing pinned on mapA
-    const listingA = await service.createListing({
-      actor: residentCondoA,
+    const created = await service.createListing({
+      actor: requester,
       input: {
-        type: "MONTHLY",
-        title: "Vaga 15 coberta",
-        priceCents: 30000,
-        availabilityText: "Disponível já",
-        mapId: mapA.id,
-        pinX: 0.45,
-        pinY: 0.72,
+        title: "Vaga para visita hoje",
+        availabilityText: "Hoje, das 18:00 às 23:00",
+        notes: "Carro hatch",
       },
     });
-    expect(listingA.floorName).toBe("Subsolo 1");
-    expect(listingA.status).toBe("AVAILABLE");
+    expect(created.status).toBe("OPEN");
+    expect(created.lenderId).toBeNull();
 
-    // Condo B cannot list or mutate Condo A's listing
+    // Open request is visible to neighbors in Condo A, not Condo B
+    expect(await service.listBoardLoans({ actor: bystander })).toHaveLength(1);
     expect(
-      await service.listActiveListings({ actor: residentCondoB }),
+      await service.listBoardLoans({ actor: otherCondoResident }),
     ).toHaveLength(0);
+
+    // Self-accept is blocked
     await expect(
-      service.updateListingStatus({
-        actor: residentCondoB,
-        id: listingA.id,
-        input: { status: "CLOSED" },
+      service.acceptLoan({ actor: requester, id: created.id }),
+    ).rejects.toMatchObject({
+      code: "CANNOT_ACCEPT_OWN_REQUEST",
+      statusCode: 400,
+    });
+
+    // Cross-tenant map is blocked
+    await expect(
+      service.acceptLoan({
+        actor: otherCondoResident,
+        id: created.id,
+        input: { mapId: mapA.id, pinX: 0.4, pinY: 0.6 },
       }),
     ).rejects.toMatchObject({
       code: "GARAGE_LISTING_NOT_FOUND",
       statusCode: 404,
     });
 
-    // Author transitions AVAILABLE -> RESERVED -> CLOSED
-    const reserved = await service.updateListingStatus({
-      actor: residentCondoA,
-      id: listingA.id,
-      input: { status: "RESERVED" },
-    });
-    expect(reserved.status).toBe("RESERVED");
+    // Concurrent accept: only 1 lender wins
+    const acceptResults = await Promise.allSettled([
+      service.acceptLoan({
+        actor: lender,
+        id: created.id,
+        input: { mapId: mapA.id, pinX: 0.45, pinY: 0.72 },
+      }),
+      service.acceptLoan({
+        actor: bystander,
+        id: created.id,
+      }),
+    ]);
+    expect(acceptResults.filter((r) => r.status === "fulfilled")).toHaveLength(
+      1,
+    );
+    expect(acceptResults.filter((r) => r.status === "rejected")).toHaveLength(
+      1,
+    );
 
-    const closed = await service.updateListingStatus({
-      actor: residentCondoA,
-      id: listingA.id,
-      input: { status: "CLOSED" },
+    // Once ACCEPTED: visible to requester and lender, hidden from bystander
+    const requesterBoard = await service.listBoardLoans({ actor: requester });
+    const lenderBoard = await service.listBoardLoans({ actor: lender });
+    const bystanderBoard = await service.listBoardLoans({ actor: bystander });
+    expect(requesterBoard).toHaveLength(1);
+    expect(requesterBoard[0]?.status).toBe("ACCEPTED");
+    expect(requesterBoard[0]?.floorName).toBe("Subsolo 1");
+    expect(lenderBoard).toHaveLength(1);
+    expect(bystanderBoard).toHaveLength(0);
+
+    // Editing an ACCEPTED loan is blocked
+    await expect(
+      service.updateListing({
+        actor: requester,
+        id: created.id,
+        input: { title: "Novo título" },
+      }),
+    ).rejects.toMatchObject({ code: "LOAN_NOT_OPEN", statusCode: 409 });
+
+    // Bystander cannot cancel or complete
+    await expect(
+      service.cancelLoan({ actor: bystander, id: created.id }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
+    await expect(
+      service.completeLoan({ actor: bystander, id: created.id }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
+
+    // Lender cancels -> reverts to OPEN and clears pin/lender; bystander sees it again
+    const cancelled = await service.cancelLoan({
+      actor: lender,
+      id: created.id,
     });
-    expect(closed.status).toBe("CLOSED");
-    expect(
-      await service.listActiveListings({ actor: residentCondoA }),
-    ).toHaveLength(0);
+    expect(cancelled.previousLenderId).toBe("lender-a");
+    expect(cancelled.listing.status).toBe("OPEN");
+    expect(cancelled.listing.lenderId).toBeNull();
+    expect(cancelled.listing.mapId).toBeNull();
+    expect(await service.listBoardLoans({ actor: bystander })).toHaveLength(1);
+
+    // Bystander accepts, then lender completes -> hidden from board, visible in listMyLoans
+    await service.acceptLoan({ actor: bystander, id: created.id });
+    const completed = await service.completeLoan({
+      actor: bystander,
+      id: created.id,
+    });
+    expect(completed.status).toBe("COMPLETED");
+    expect(await service.listBoardLoans({ actor: requester })).toHaveLength(0);
+    expect(await service.listMyLoans({ actor: bystander })).toHaveLength(1);
   });
 });

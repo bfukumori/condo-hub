@@ -72,6 +72,13 @@ export interface NotificationsRepository {
       readAt?: Date | null;
     };
   }): Promise<NotificationItemDto | null>;
+  updateGarageRequestNotificationForUser(params: {
+    condominiumId: string;
+    userId: string;
+    targetId: string;
+    responseStatus: NotificationResponseStatus;
+    readAt?: Date | null;
+  }): Promise<number>;
   markAllAsReadForUser(params: {
     condominiumId: string;
     userId: string;
@@ -120,6 +127,7 @@ function extractFirstName(fullName: string): string {
 async function loadTargetsMap(
   prisma: PrismaClient,
   condominiumId: string,
+  viewerUserId: string,
   rows: RawNotificationRow[],
 ): Promise<Map<string, NotificationTargetPreviewDto>> {
   const targetIds = Array.from(
@@ -152,7 +160,8 @@ async function loadTargetsMap(
       availabilityText: true,
       mapId: true,
       status: true,
-      authorId: true,
+      requesterId: true,
+      lenderId: true,
       map: {
         select: {
           floorName: true,
@@ -161,13 +170,19 @@ async function loadTargetsMap(
     },
   });
 
-  const authorIds = Array.from(new Set(listings.map((l) => l.authorId)));
+  const participantIds = Array.from(
+    new Set(
+      listings.flatMap((l) =>
+        l.lenderId ? [l.requesterId, l.lenderId] : [l.requesterId],
+      ),
+    ),
+  );
   const memberships =
-    authorIds.length > 0
+    participantIds.length > 0
       ? await prisma.membership.findMany({
           where: {
             condominiumId,
-            userId: { in: authorIds },
+            userId: { in: participantIds },
           },
           select: {
             userId: true,
@@ -183,7 +198,7 @@ async function loadTargetsMap(
         })
       : [];
 
-  const authorsMap = new Map(
+  const participantsMap = new Map(
     memberships.map((m) => [
       m.userId,
       {
@@ -196,19 +211,37 @@ async function loadTargetsMap(
   );
 
   for (const listing of listings) {
-    const author = authorsMap.get(listing.authorId);
+    const requester = participantsMap.get(listing.requesterId);
+    const isInvolved =
+      viewerUserId === listing.requesterId ||
+      (listing.lenderId !== null && viewerUserId === listing.lenderId);
+    const lender =
+      isInvolved && listing.lenderId
+        ? participantsMap.get(listing.lenderId)
+        : undefined;
+
     map.set(listing.id, {
       id: listing.id,
       title: listing.title,
       availabilityText: listing.availabilityText,
-      mapId: listing.mapId,
-      floorName: listing.map?.floorName ?? null,
       status: listing.status,
-      authorId: listing.authorId,
-      authorFirstName: author?.firstName ?? "Morador",
-      authorBlock: author?.block ?? "-",
-      authorUnit: author?.unit ?? "-",
-      authorWhatsappMasked: author?.whatsappMasked ?? "",
+      requesterId: listing.requesterId,
+      requesterFirstName: requester?.firstName ?? "Morador",
+      requesterBlock: requester?.block ?? "-",
+      requesterUnit: requester?.unit ?? "-",
+      requesterWhatsappMasked: requester?.whatsappMasked ?? "",
+      lenderId: isInvolved ? listing.lenderId : null,
+      lenderFirstName:
+        isInvolved && listing.lenderId
+          ? (lender?.firstName ?? "Morador")
+          : null,
+      lenderBlock:
+        isInvolved && listing.lenderId ? (lender?.block ?? "-") : null,
+      lenderUnit: isInvolved && listing.lenderId ? (lender?.unit ?? "-") : null,
+      lenderWhatsappMasked:
+        isInvolved && listing.lenderId ? (lender?.whatsappMasked ?? "") : null,
+      mapId: isInvolved ? listing.mapId : null,
+      floorName: isInvolved ? (listing.map?.floorName ?? null) : null,
     });
   }
 
@@ -416,7 +449,7 @@ export function createNotificationsRepository(
       });
 
       const [targets, serviceTargets] = await Promise.all([
-        loadTargetsMap(prisma, condominiumId, rows),
+        loadTargetsMap(prisma, condominiumId, userId, rows),
         loadServiceTargetsMap(prisma, condominiumId, rows),
       ]);
       return rows.map((row) =>
@@ -442,7 +475,7 @@ export function createNotificationsRepository(
         return null;
       }
       const [targets, serviceTargets] = await Promise.all([
-        loadTargetsMap(prisma, condominiumId, [row]),
+        loadTargetsMap(prisma, condominiumId, userId, [row]),
         loadServiceTargetsMap(prisma, condominiumId, [row]),
       ]);
       return mapNotificationDto(row, targets, serviceTargets);
@@ -463,10 +496,32 @@ export function createNotificationsRepository(
         return null;
       }
       const [targets, serviceTargets] = await Promise.all([
-        loadTargetsMap(prisma, condominiumId, [refreshed]),
+        loadTargetsMap(prisma, condominiumId, userId, [refreshed]),
         loadServiceTargetsMap(prisma, condominiumId, [refreshed]),
       ]);
       return mapNotificationDto(refreshed, targets, serviceTargets);
+    },
+
+    async updateGarageRequestNotificationForUser({
+      condominiumId,
+      userId,
+      targetId,
+      responseStatus,
+      readAt,
+    }) {
+      const result = await prisma.notification.updateMany({
+        where: {
+          condominiumId,
+          userId,
+          type: "GARAGE_LOAN_REQUEST",
+          targetId,
+        },
+        data: {
+          responseStatus,
+          ...(readAt !== undefined ? { readAt } : {}),
+        },
+      });
+      return result.count;
     },
 
     async markAllAsReadForUser({ condominiumId, userId, now }) {

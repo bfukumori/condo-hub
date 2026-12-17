@@ -159,14 +159,14 @@ export function GarageFloorPlan(props: GarageFloorPlanProps) {
               return null;
             }
             const isSelected = props.selectedListingId === listing.id;
-            const isReserved = listing.status === "RESERVED";
+            const isAccepted = listing.status === "ACCEPTED";
 
             return (
               <button
                 key={listing.id}
                 type="button"
                 onClick={() => props.onSelectListing(listing)}
-                aria-label={`Pedido: ${listing.title}`}
+                aria-label={`Empréstimo: ${listing.title}`}
                 aria-pressed={isSelected}
                 style={{
                   left: `${listing.pinX * 100}%`,
@@ -180,8 +180,8 @@ export function GarageFloorPlan(props: GarageFloorPlanProps) {
                   className={`inline-flex h-7 w-7 items-center justify-center rounded-full border-2 border-white shadow-md ${
                     isSelected
                       ? "bg-slate-900 text-white"
-                      : isReserved
-                        ? "bg-amber-500 text-white"
+                      : isAccepted
+                        ? "bg-emerald-600 text-white"
                         : "bg-teal-700 text-white"
                   }`}
                 >
