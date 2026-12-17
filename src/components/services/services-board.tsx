@@ -41,7 +41,7 @@ import {
 import type { ServicePostDto } from "@/modules/services/schema";
 import { CreateServicePostDialog } from "./create-service-post-dialog";
 
-type DirectionFilter = "ALL" | ServiceDirection | "MINE";
+type DirectionFilter = "ALL" | ServiceDirection;
 type CategoryFilter = "ALL" | ServiceCategory;
 
 const LIVE_POLL_INTERVAL_MS = 8000;
@@ -268,15 +268,12 @@ export function ServicesBoard({
     }
   }
 
+  const myPosts = posts.filter((post) => post.authorId === currentUserId);
+  const neighborPosts = posts.filter((post) => post.authorId !== currentUserId);
+
   const normalizedSearch = search.trim().toLowerCase();
-  const visiblePosts = posts.filter((post) => {
-    if (directionFilter === "MINE" && post.authorId !== currentUserId) {
-      return false;
-    }
-    if (
-      (directionFilter === "OFFER" || directionFilter === "REQUEST") &&
-      post.direction !== directionFilter
-    ) {
+  const visibleNeighborPosts = neighborPosts.filter((post) => {
+    if (directionFilter !== "ALL" && post.direction !== directionFilter) {
       return false;
     }
     if (categoryFilter !== "ALL" && post.category !== categoryFilter) {
@@ -322,94 +319,6 @@ export function ServicesBoard({
         </div>
       </div>
 
-      <div className="space-y-2.5">
-        <div className="relative">
-          <Search
-            className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400"
-            aria-hidden="true"
-          />
-          <input
-            type="search"
-            aria-label="Buscar serviços"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Buscar serviço ou habilidade..."
-            className="w-full rounded-xl border border-slate-200 bg-white py-2.5 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
-          />
-        </div>
-
-        <fieldset
-          aria-label="Filtrar por tipo de publicação"
-          className="grid grid-cols-4 gap-1 rounded-xl border-0 bg-slate-100 p-1"
-        >
-          {(
-            [
-              { key: "ALL", label: "Todos" },
-              { key: "OFFER", label: "Ofertas" },
-              { key: "REQUEST", label: "Pedidos" },
-              { key: "MINE", label: "Meus" },
-            ] as const
-          ).map((tab) => (
-            <button
-              key={tab.key}
-              type="button"
-              aria-pressed={directionFilter === tab.key}
-              onClick={() => setDirectionFilter(tab.key)}
-              className={`rounded-lg py-1.5 text-xs font-semibold transition-colors ${
-                directionFilter === tab.key
-                  ? "bg-white text-slate-900 shadow-2xs"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </fieldset>
-
-        <div className="space-y-2 rounded-2xl border border-slate-200 bg-white p-3">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-              Categorias
-            </span>
-            {categoryFilter !== "ALL" ? (
-              <button
-                type="button"
-                onClick={() => setCategoryFilter("ALL")}
-                className="text-[11px] font-semibold text-teal-700 hover:text-teal-900"
-              >
-                Limpar
-              </button>
-            ) : null}
-          </div>
-
-          <fieldset
-            aria-label="Filtrar por categoria"
-            className="m-0 flex flex-wrap gap-1.5 border-0 p-0"
-          >
-            {CATEGORY_FILTERS.map((cat) => {
-              const Icon = CATEGORY_ICONS[cat.key];
-              const isSelected = categoryFilter === cat.key;
-              return (
-                <button
-                  key={cat.key}
-                  type="button"
-                  aria-pressed={isSelected}
-                  onClick={() => setCategoryFilter(cat.key)}
-                  className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
-                    isSelected
-                      ? "border-teal-700 bg-teal-700 text-white shadow-2xs"
-                      : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>{cat.label}</span>
-                </button>
-              );
-            })}
-          </fieldset>
-        </div>
-      </div>
-
       {feedback ? (
         <div
           role="status"
@@ -428,38 +337,350 @@ export function ServicesBoard({
         </div>
       ) : null}
 
-      {visiblePosts.length === 0 ? (
-        <div className="space-y-2 rounded-2xl border border-dashed border-slate-200 bg-slate-50 px-4 py-10 text-center">
-          <Wrench
-            className="mx-auto h-7 w-7 text-slate-400"
-            aria-hidden="true"
-          />
-          <p className="text-sm font-semibold text-slate-700">
-            Nenhum serviço encontrado
-          </p>
-          <p className="text-xs text-slate-500">
-            Divulgue seu trabalho ou peça uma indicação usando os botões acima.
-          </p>
-        </div>
-      ) : (
-        <ul className="space-y-3">
-          {visiblePosts.map((post) => {
-            const isOwner = post.authorId === currentUserId;
-            const isBusy = busyId === post.id;
-            const isEditingThis = editing?.id === post.id;
-            const isConfirmingClose = confirmCloseId === post.id;
+      {myPosts.length > 0 ? (
+        <section className="space-y-2.5 rounded-2xl border border-teal-200 bg-teal-50/50 p-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-xs font-semibold uppercase tracking-wide text-teal-900">
+              Suas publicações ativas
+            </h2>
+            <span className="rounded-full bg-teal-700 px-2 py-0.5 text-[10px] font-bold text-white">
+              {myPosts.length}
+            </span>
+          </div>
 
-            return (
+          <ul className="space-y-2.5">
+            {myPosts.map((post) => {
+              const Icon = CATEGORY_ICONS[post.category];
+              const isBusy = busyId === post.id;
+              const isEditingThis = editing?.id === post.id;
+              const isConfirmingClose = confirmCloseId === post.id;
+
+              return (
+                <li
+                  key={post.id}
+                  className="space-y-2.5 rounded-2xl border border-teal-200 bg-white p-3 shadow-2xs"
+                >
+                  <div className="flex items-start gap-3">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
+                      <Icon className="h-5 w-5" aria-hidden="true" />
+                    </div>
+
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1">
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                              post.direction === "OFFER"
+                                ? "bg-teal-100 text-teal-900"
+                                : "bg-indigo-100 text-indigo-900"
+                            }`}
+                          >
+                            {post.direction === "OFFER" ? "Ofereço" : "Preciso"}
+                          </span>
+                          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600">
+                            {SERVICE_CATEGORY_LABELS[post.category]}
+                          </span>
+                        </div>
+                        <span className="shrink-0 text-xs font-bold text-teal-800">
+                          {formatServicePrice(post.priceCents)}
+                        </span>
+                      </div>
+
+                      <h3 className="text-sm font-bold text-slate-900">
+                        {post.title}
+                      </h3>
+                      {post.availability ? (
+                        <p className="inline-flex items-center gap-1 text-[11px] font-medium text-teal-800">
+                          <CalendarClock
+                            className="h-3 w-3 shrink-0"
+                            aria-hidden="true"
+                          />
+                          <span>{post.availability}</span>
+                        </p>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  {isEditingThis ? (
+                    <form
+                      onSubmit={handleSaveEdit}
+                      className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50 p-3"
+                    >
+                      <select
+                        aria-label="Categoria"
+                        value={editing.category}
+                        onChange={(e) =>
+                          setEditing({
+                            ...editing,
+                            category: e.target.value as ServiceCategory,
+                          })
+                        }
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900"
+                      >
+                        {SERVICE_CATEGORY_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="text"
+                        required
+                        minLength={3}
+                        maxLength={120}
+                        value={editing.title}
+                        onChange={(e) =>
+                          setEditing({ ...editing, title: e.target.value })
+                        }
+                        placeholder="Título"
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900"
+                      />
+                      <textarea
+                        rows={2}
+                        required
+                        minLength={5}
+                        maxLength={1500}
+                        value={editing.description}
+                        onChange={(e) =>
+                          setEditing({
+                            ...editing,
+                            description: e.target.value,
+                          })
+                        }
+                        placeholder="Descrição"
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900"
+                      />
+                      <input
+                        type="text"
+                        maxLength={120}
+                        value={editing.availability}
+                        onChange={(e) =>
+                          setEditing({
+                            ...editing,
+                            availability: e.target.value,
+                          })
+                        }
+                        placeholder="Dias e horários (opcional)"
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900"
+                      />
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={editing.priceBrl}
+                        onChange={(e) =>
+                          setEditing({ ...editing, priceBrl: e.target.value })
+                        }
+                        placeholder="Valor R$ (vazio = A combinar)"
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900"
+                      />
+                      <div className="flex gap-2">
+                        <button
+                          type="submit"
+                          disabled={isBusy}
+                          className="flex-1 rounded-xl bg-teal-700 px-3 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60"
+                        >
+                          {isBusy ? "Salvando..." : "Salvar alterações"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => setEditing(null)}
+                          className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600"
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    </form>
+                  ) : null}
+
+                  {isConfirmingClose ? (
+                    <div className="space-y-2 rounded-xl border border-rose-200 bg-rose-50/50 p-2.5">
+                      <p className="text-center text-[11px] font-medium text-rose-800">
+                        Deseja encerrar esta publicação? Ela sairá do mural.
+                      </p>
+                      <div className="flex gap-1.5">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleClosePost(post)}
+                          className="flex-1 rounded-lg bg-rose-600 px-2.5 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-60"
+                        >
+                          {isBusy ? "Encerrando..." : "Confirmar encerramento"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => setConfirmCloseId(null)}
+                          className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600"
+                        >
+                          Manter
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() =>
+                          setEditing(
+                            isEditingThis
+                              ? null
+                              : {
+                                  id: post.id,
+                                  category: post.category,
+                                  title: post.title,
+                                  description: post.description,
+                                  availability: post.availability ?? "",
+                                  priceBrl:
+                                    post.priceCents && post.priceCents > 0
+                                      ? (post.priceCents / 100)
+                                          .toFixed(2)
+                                          .replace(".", ",")
+                                      : "",
+                                },
+                          )
+                        }
+                        className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                      >
+                        <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Editar</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => setConfirmCloseId(post.id)}
+                        className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl border border-rose-200 bg-white px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                      >
+                        <X className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Encerrar</span>
+                      </button>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ) : null}
+
+      <section className="space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+            Serviços do condomínio ({visibleNeighborPosts.length})
+          </h2>
+        </div>
+
+        <div className="space-y-2.5">
+          <div className="relative">
+            <Search
+              className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              aria-label="Buscar serviços"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Buscar serviço ou habilidade..."
+              className="w-full rounded-xl border border-slate-200 bg-white py-2.5 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+            />
+          </div>
+
+          <fieldset
+            aria-label="Filtrar por tipo de publicação"
+            className="grid grid-cols-3 gap-1 rounded-xl border-0 bg-slate-100 p-1"
+          >
+            {(
+              [
+                { key: "ALL", label: "Todos" },
+                { key: "OFFER", label: "Ofertas" },
+                { key: "REQUEST", label: "Pedidos" },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                aria-pressed={directionFilter === tab.key}
+                onClick={() => setDirectionFilter(tab.key)}
+                className={`rounded-lg py-1.5 text-xs font-semibold transition-colors ${
+                  directionFilter === tab.key
+                    ? "bg-white text-slate-900 shadow-2xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </fieldset>
+
+          <div className="space-y-2 rounded-2xl border border-slate-200 bg-white p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                Categorias
+              </span>
+              {categoryFilter !== "ALL" ? (
+                <button
+                  type="button"
+                  onClick={() => setCategoryFilter("ALL")}
+                  className="text-[11px] font-semibold text-teal-700 hover:text-teal-900"
+                >
+                  Limpar
+                </button>
+              ) : null}
+            </div>
+
+            <fieldset
+              aria-label="Filtrar por categoria"
+              className="m-0 flex flex-wrap gap-1.5 border-0 p-0"
+            >
+              {CATEGORY_FILTERS.map((cat) => {
+                const Icon = CATEGORY_ICONS[cat.key];
+                const isSelected = categoryFilter === cat.key;
+                return (
+                  <button
+                    key={cat.key}
+                    type="button"
+                    aria-pressed={isSelected}
+                    onClick={() => setCategoryFilter(cat.key)}
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                      isSelected
+                        ? "border-teal-700 bg-teal-700 text-white shadow-2xs"
+                        : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>{cat.label}</span>
+                  </button>
+                );
+              })}
+            </fieldset>
+          </div>
+        </div>
+
+        {visibleNeighborPosts.length === 0 ? (
+          <div className="space-y-2 rounded-2xl border border-dashed border-slate-200 bg-slate-50 px-4 py-10 text-center">
+            <Wrench
+              className="mx-auto h-7 w-7 text-slate-400"
+              aria-hidden="true"
+            />
+            <p className="text-sm font-semibold text-slate-700">
+              Nenhum serviço de vizinhos encontrado
+            </p>
+            <p className="text-xs text-slate-500">
+              Divulgue seu trabalho ou peça uma indicação usando os botões
+              acima.
+            </p>
+          </div>
+        ) : (
+          <ul className="space-y-3">
+            {visibleNeighborPosts.map((post) => (
               <li
                 key={post.id}
                 className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs"
               >
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {isOwner ? (
-                    <span className="rounded-full bg-teal-700 px-2.5 py-0.5 text-[11px] font-semibold text-white">
-                      Sua publicação
-                    </span>
-                  ) : null}
                   <span
                     className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
                       post.direction === "OFFER"
@@ -476,9 +697,9 @@ export function ServicesBoard({
 
                 <div className="space-y-1.5">
                   <div className="flex items-start justify-between gap-2">
-                    <h2 className="text-base font-bold text-slate-900">
+                    <h3 className="text-base font-bold text-slate-900">
                       {post.title}
-                    </h2>
+                    </h3>
                     <span className="shrink-0 text-sm font-bold text-teal-800">
                       {formatServicePrice(post.priceCents)}
                     </span>
@@ -497,182 +718,14 @@ export function ServicesBoard({
                   ) : null}
                 </div>
 
-                <div className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-600">
-                  <span>
+                <div className="flex items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                  <span className="min-w-0 truncate">
                     Por{" "}
                     <strong className="text-slate-900">
                       {post.author.firstName}
                     </strong>{" "}
                     ({post.author.block} • {post.author.unit})
                   </span>
-                  <span className="font-mono text-[11px] text-slate-500">
-                    {post.author.whatsappMasked}
-                  </span>
-                </div>
-
-                {isOwner ? (
-                  <div className="space-y-2.5">
-                    {isEditingThis ? (
-                      <form
-                        onSubmit={handleSaveEdit}
-                        className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50 p-3"
-                      >
-                        <select
-                          aria-label="Categoria"
-                          value={editing.category}
-                          onChange={(e) =>
-                            setEditing({
-                              ...editing,
-                              category: e.target.value as ServiceCategory,
-                            })
-                          }
-                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900"
-                        >
-                          {SERVICE_CATEGORY_OPTIONS.map((opt) => (
-                            <option key={opt.value} value={opt.value}>
-                              {opt.label}
-                            </option>
-                          ))}
-                        </select>
-                        <input
-                          type="text"
-                          required
-                          minLength={3}
-                          maxLength={120}
-                          value={editing.title}
-                          onChange={(e) =>
-                            setEditing({ ...editing, title: e.target.value })
-                          }
-                          placeholder="Título"
-                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900"
-                        />
-                        <textarea
-                          rows={2}
-                          required
-                          minLength={5}
-                          maxLength={1500}
-                          value={editing.description}
-                          onChange={(e) =>
-                            setEditing({
-                              ...editing,
-                              description: e.target.value,
-                            })
-                          }
-                          placeholder="Descrição"
-                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900"
-                        />
-                        <input
-                          type="text"
-                          maxLength={120}
-                          value={editing.availability}
-                          onChange={(e) =>
-                            setEditing({
-                              ...editing,
-                              availability: e.target.value,
-                            })
-                          }
-                          placeholder="Dias e horários (opcional)"
-                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900"
-                        />
-                        <input
-                          type="text"
-                          inputMode="decimal"
-                          value={editing.priceBrl}
-                          onChange={(e) =>
-                            setEditing({ ...editing, priceBrl: e.target.value })
-                          }
-                          placeholder="Valor R$ (vazio = A combinar)"
-                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900"
-                        />
-                        <div className="flex gap-2">
-                          <button
-                            type="submit"
-                            disabled={isBusy}
-                            className="flex-1 rounded-xl bg-teal-700 px-3 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60"
-                          >
-                            {isBusy ? "Salvando..." : "Salvar alterações"}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => setEditing(null)}
-                            className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600"
-                          >
-                            Cancelar
-                          </button>
-                        </div>
-                      </form>
-                    ) : null}
-
-                    {isConfirmingClose ? (
-                      <div className="space-y-2 rounded-xl border border-rose-200 bg-rose-50/50 p-2.5">
-                        <p className="text-center text-[11px] font-medium text-rose-800">
-                          Deseja encerrar esta publicação? Ela sairá do mural.
-                        </p>
-                        <div className="flex gap-1.5">
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => void handleClosePost(post)}
-                            className="flex-1 rounded-lg bg-rose-600 px-2.5 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-60"
-                          >
-                            {isBusy
-                              ? "Encerrando..."
-                              : "Confirmar encerramento"}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => setConfirmCloseId(null)}
-                            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600"
-                          >
-                            Manter
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() =>
-                            setEditing(
-                              isEditingThis
-                                ? null
-                                : {
-                                    id: post.id,
-                                    category: post.category,
-                                    title: post.title,
-                                    description: post.description,
-                                    availability: post.availability ?? "",
-                                    priceBrl:
-                                      post.priceCents && post.priceCents > 0
-                                        ? (post.priceCents / 100)
-                                            .toFixed(2)
-                                            .replace(".", ",")
-                                        : "",
-                                  },
-                            )
-                          }
-                          className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                        >
-                          <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Editar</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => setConfirmCloseId(post.id)}
-                          className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl border border-rose-200 bg-white px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
-                        >
-                          <X className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Encerrar</span>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ) : (
                   <button
                     type="button"
                     onClick={() =>
@@ -686,17 +739,17 @@ export function ServicesBoard({
                         whatsappMasked: post.author.whatsappMasked,
                       })
                     }
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-700"
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100"
                   >
-                    <MessageCircle className="h-4 w-4" aria-hidden="true" />
-                    <span>Chamar no WhatsApp</span>
+                    <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Contato</span>
                   </button>
-                )}
+                </div>
               </li>
-            );
-          })}
-        </ul>
-      )}
+            ))}
+          </ul>
+        )}
+      </section>
 
       <CreateServicePostDialog
         open={dialogOpen}

@@ -19,4 +19,8 @@ export const SERVICE_CATEGORY_OPTIONS: Array<{
   Object.entries(SERVICE_CATEGORY_LABELS) as Array<[ServiceCategory, string]>
 )
   .map(([value, label]) => ({ value, label }))
-  .sort((a, b) => a.label.localeCompare(b.label, "pt-BR"));
+  .sort((a, b) => {
+    if (a.value === "OUTROS") return 1;
+    if (b.value === "OUTROS") return -1;
+    return a.label.localeCompare(b.label, "pt-BR");
+  });
