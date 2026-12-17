@@ -42,6 +42,13 @@ const normalizedCoordSchema = z
 export const respondNotificationInputSchema = z
   .object({
     action: z.enum(["READ", "ACCEPT", "DECLINE"]),
+    spotLabel: z
+      .string()
+      .trim()
+      .max(100, "Identificação da vaga muito longa.")
+      .nullable()
+      .optional()
+      .transform((v) => (v && v.length > 0 ? v : null)),
     mapId: z.uuid("Identificador da planta inválido.").nullable().optional(),
     pinX: normalizedCoordSchema.nullable().optional(),
     pinY: normalizedCoordSchema.nullable().optional(),
@@ -91,6 +98,7 @@ export interface NotificationTargetPreviewDto {
   lenderBlock: string | null;
   lenderUnit: string | null;
   lenderWhatsappMasked: string | null;
+  spotLabel: string | null;
   mapId: string | null;
   floorName: string | null;
 }

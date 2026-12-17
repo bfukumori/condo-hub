@@ -32,6 +32,7 @@ export const createGarageListingInputSchema = z.object({
     .max(1000, "Observações muito longas.")
     .nullable()
     .optional(),
+  endsAt: z.iso.datetime({ offset: true }).nullable().optional(),
 });
 
 export const updateGarageListingInputSchema = z.object({
@@ -53,10 +54,18 @@ export const updateGarageListingInputSchema = z.object({
     .max(1000, "Observações muito longas.")
     .nullable()
     .optional(),
+  endsAt: z.iso.datetime({ offset: true }).nullable().optional(),
 });
 
 export const acceptGarageLoanInputSchema = z
   .object({
+    spotLabel: z
+      .string()
+      .trim()
+      .max(100, "Identificação da vaga muito longa.")
+      .nullable()
+      .optional()
+      .transform((v) => (v && v.length > 0 ? v : null)),
     mapId: z.uuid("Identificador da planta inválido.").nullable().optional(),
     pinX: normalizedCoordSchema.nullable().optional(),
     pinY: normalizedCoordSchema.nullable().optional(),
@@ -125,10 +134,12 @@ export interface GarageListingDto {
   title: string;
   availabilityText: string;
   notes: string | null;
+  spotLabel: string | null;
   pinX: number | null;
   pinY: number | null;
   status: GarageLoanStatus;
   acceptedAt: string | null;
+  endsAt: string | null;
   createdAt: string;
   requester: GarageParticipantDto;
   lender: GarageParticipantDto | null;
@@ -136,6 +147,7 @@ export interface GarageListingDto {
 
 export interface CancelledGarageLoanResult {
   listing: GarageListingDto;
-  previousLenderId: string;
-  previousLender: GarageParticipantDto;
+  previousLenderId: string | null;
+  previousLender: GarageParticipantDto | null;
+  reopenedForNeighbors: boolean;
 }

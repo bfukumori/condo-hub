@@ -16,14 +16,16 @@ export async function POST(
       id,
     });
 
-    await createNotificationsService()
-      .notifyGarageLoanCancelled({
-        actor,
-        listing: result.listing,
-        previousLenderId: result.previousLenderId,
-        previousLender: result.previousLender,
-      })
-      .catch(() => undefined);
+    if (result.previousLenderId && result.previousLender) {
+      await createNotificationsService()
+        .notifyGarageLoanCancelled({
+          actor,
+          listing: result.listing,
+          previousLenderId: result.previousLenderId,
+          previousLender: result.previousLender,
+        })
+        .catch(() => undefined);
+    }
 
     return jsonOk({ listing: result.listing });
   } catch (error) {

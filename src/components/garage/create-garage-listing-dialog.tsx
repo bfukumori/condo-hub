@@ -3,6 +3,7 @@
 import { Calendar, CalendarClock, X } from "lucide-react";
 import { type SubmitEvent, useEffect, useRef, useState } from "react";
 import {
+  computeGarageScheduleEndsAt,
   type DayPreset,
   formatGarageSchedule,
   formatIsoToBrDate,
@@ -206,6 +207,20 @@ export function CreateGarageListingDialog({
       return;
     }
 
+    const endsAt = computeGarageScheduleEndsAt({
+      startDate: startDateIso,
+      endDate: endDateIso ?? startDateIso,
+      endTime,
+    });
+    if (!endsAt) {
+      setErrorMessage("Informe um horário de término válido.");
+      return;
+    }
+    if (new Date(endsAt).getTime() <= Date.now()) {
+      setErrorMessage("O horário de término precisa estar no futuro.");
+      return;
+    }
+
     setSubmitting(true);
     try {
       const response = await fetch("/api/garage-listings", {
@@ -215,6 +230,7 @@ export function CreateGarageListingDialog({
           title,
           availabilityText: schedulePreview,
           notes: notes.trim().length > 0 ? notes.trim() : null,
+          endsAt,
         }),
       });
 

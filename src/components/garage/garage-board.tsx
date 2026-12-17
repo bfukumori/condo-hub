@@ -2,7 +2,6 @@
 
 import {
   Car,
-  CheckCircle2,
   Clock,
   HandHelping,
   LayoutList,
@@ -71,6 +70,21 @@ export function GarageBoard({
   const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (initialViewMode === "map" && initialMaps.length > 0) {
+      setViewMode("map");
+    } else if (initialViewMode === "list") {
+      setViewMode("list");
+    }
+    if (initialSelectedListingId) {
+      const target = listings.find((l) => l.id === initialSelectedListingId);
+      if (target?.mapId) {
+        setSelectedMapId(target.mapId);
+      }
+      setSelectedPinListingId(initialSelectedListingId);
+    }
+  }, [initialViewMode, initialSelectedListingId, initialMaps.length, listings]);
 
   const refreshListings = useCallback(async () => {
     try {
@@ -157,7 +171,12 @@ export function GarageBoard({
 
   async function handleConfirmAccept(
     target: OfferGarageSpotTarget,
-    pin: { mapId: string | null; pinX: number | null; pinY: number | null },
+    pin: {
+      spotLabel: string;
+      mapId: string | null;
+      pinX: number | null;
+      pinY: number | null;
+    },
   ) {
     setBusyId(target.id);
     setOfferError(null);
@@ -169,6 +188,7 @@ export function GarageBoard({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          spotLabel: pin.spotLabel,
           mapId: pin.mapId,
           pinX: pin.pinX,
           pinY: pin.pinY,
@@ -226,54 +246,21 @@ export function GarageBoard({
       }
 
       setConfirmCancelId(null);
-      setFeedback(
-        listing.requesterId === currentUserId
-          ? `Empréstimo cancelado. "${listing.title}" voltou a ficar em aberto.`
-          : `Empréstimo cancelado. ${listing.requester.firstName} recebeu um aviso.`,
-      );
+      if (listing.requesterId === currentUserId) {
+        setFeedback(
+          listing.status === "OPEN"
+            ? `Solicitação "${listing.title}" cancelada.`
+            : `Solicitação "${listing.title}" cancelada. ${listing.lender?.firstName ?? "O vizinho"} foi avisado.`,
+        );
+      } else {
+        setFeedback(
+          `Empréstimo cancelado. ${listing.requester.firstName} recebeu um aviso e o pedido voltou a ficar em aberto.`,
+        );
+      }
       emitNotificationsUpdated();
       await refreshListings();
     } catch {
       setErrorMessage("Erro de conexão ao cancelar empréstimo.");
-    } finally {
-      setBusyId(null);
-    }
-  }
-
-  async function handleCompleteLoan(listing: GarageListingDto) {
-    setBusyId(listing.id);
-    setErrorMessage(null);
-    setFeedback(null);
-
-    try {
-      const response = await fetch(
-        `/api/garage-listings/${listing.id}/complete`,
-        {
-          method: "POST",
-        },
-      );
-
-      const body = (await response.json().catch(() => ({}))) as {
-        listing?: GarageListingDto;
-        error?: { message?: string };
-      };
-
-      if (!response.ok || !body.listing) {
-        setErrorMessage(
-          body.error?.message ?? "Não foi possível concluir este pedido.",
-        );
-        return;
-      }
-
-      setFeedback(
-        listing.status === "OPEN"
-          ? `Pedido "${listing.title}" encerrado.`
-          : `Empréstimo "${listing.title}" concluído.`,
-      );
-      emitNotificationsUpdated();
-      await refreshListings();
-    } catch {
-      setErrorMessage("Erro de conexão ao concluir pedido.");
     } finally {
       setBusyId(null);
     }
@@ -353,6 +340,20 @@ export function GarageBoard({
         </div>
 
         <div className="space-y-2.5 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3">
+          <div className="rounded-xl border border-emerald-200 bg-white px-3 py-2.5">
+            <p className="text-[10px] font-semibold uppercase tracking-wide text-emerald-700">
+              {isRequester ? "Vaga liberada para você" : "Vaga emprestada"}
+            </p>
+            <p className="text-sm font-bold text-slate-900">
+              {listing.spotLabel ??
+                listing.floorName ??
+                "Consulte o número da vaga pelo WhatsApp"}
+            </p>
+            {listing.spotLabel && listing.floorName ? (
+              <p className="text-[11px] text-slate-600">{listing.floorName}</p>
+            ) : null}
+          </div>
+
           {otherParticipant ? (
             <div className="space-y-0.5">
               <p className="text-xs font-bold text-emerald-950">
@@ -361,7 +362,8 @@ export function GarageBoard({
                   : `Emprestada para ${otherParticipant.firstName} (${otherParticipant.block} • ${otherParticipant.unit})`}
               </p>
               <p className="text-[11px] text-emerald-800">
-                Empréstimo confirmado. Combine os detalhes pelo WhatsApp.
+                Conclui automaticamente ao fim do horário. Combine os detalhes
+                pelo WhatsApp.
               </p>
             </div>
           ) : null}
@@ -394,7 +396,7 @@ export function GarageBoard({
               <p className="text-center text-[11px] font-medium text-rose-800">
                 {isLender
                   ? `Ao cancelar, ${listing.requester.firstName} será avisado e o pedido voltará a ficar em aberto.`
-                  : `Ao cancelar, ${otherParticipant?.firstName ?? "o vizinho"} será avisado e o pedido voltará a ficar em aberto.`}
+                  : `Ao cancelar, ${otherParticipant?.firstName ?? "o vizinho"} será avisado e sua solicitação será encerrada.`}
               </p>
               <div className="flex gap-1.5">
                 <button
@@ -416,26 +418,17 @@ export function GarageBoard({
               </div>
             </div>
           ) : (
-            <div className="flex gap-1.5">
-              <button
-                type="button"
-                disabled={isBusy}
-                onClick={() => void handleCompleteLoan(listing)}
-                className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl border border-teal-200 bg-white px-3 py-2 text-xs font-semibold text-teal-800 hover:bg-teal-50 disabled:opacity-60"
-              >
-                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Concluir</span>
-              </button>
-              <button
-                type="button"
-                disabled={isBusy}
-                onClick={() => setConfirmCancelId(listing.id)}
-                className="inline-flex items-center justify-center gap-1 rounded-xl border border-rose-200 bg-white px-3 py-2 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-50 disabled:opacity-60"
-              >
-                <X className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Cancelar</span>
-              </button>
-            </div>
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => setConfirmCancelId(listing.id)}
+              className="flex w-full items-center justify-center gap-1 rounded-xl border border-rose-200 bg-white px-3 py-2 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-50 disabled:opacity-60"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>
+                {isRequester ? "Cancelar solicitação" : "Cancelar empréstimo"}
+              </span>
+            </button>
           )}
         </div>
       </div>
@@ -487,14 +480,41 @@ export function GarageBoard({
             <p className="rounded-xl bg-slate-50 px-3 py-2 text-center text-xs font-medium text-slate-600">
               Aguardando algum vizinho aceitar emprestar uma vaga...
             </p>
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={() => void handleCompleteLoan(listing)}
-              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-60"
-            >
-              Encerrar pedido
-            </button>
+            {confirmCancelId === listing.id ? (
+              <div className="space-y-2 rounded-xl border border-rose-200 bg-rose-50/50 p-2.5">
+                <p className="text-center text-[11px] font-medium text-rose-800">
+                  Deseja cancelar esta solicitação de vaga?
+                </p>
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void handleCancelLoan(listing)}
+                    className="flex-1 rounded-lg bg-rose-600 px-2.5 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-60"
+                  >
+                    {isBusy ? "Cancelando..." : "Confirmar cancelamento"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => setConfirmCancelId(null)}
+                    className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                  >
+                    Manter
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => setConfirmCancelId(listing.id)}
+                className="flex w-full items-center justify-center gap-1 rounded-xl border border-rose-200 bg-white px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-60"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Cancelar solicitação</span>
+              </button>
+            )}
           </div>
         ) : (
           <div className="space-y-2">

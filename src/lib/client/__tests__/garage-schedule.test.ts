@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  computeGarageScheduleEndsAt,
   formatGarageSchedule,
   formatIsoToBrDate,
   getPresetDates,
@@ -117,5 +118,37 @@ describe("garage-schedule helpers", () => {
     expect(maskBrDateInput("16/12")).toBe("16/12");
     expect(maskBrTimeInput("1430")).toBe("14:30");
     expect(maskBrTimeInput("08")).toBe("08");
+  });
+
+  it("computes local end-of-loan ISO timestamp from schedule dates and endTime", () => {
+    const singleDayIso = computeGarageScheduleEndsAt({
+      startDate: "2026-12-16",
+      endTime: "23:00",
+    });
+    expect(singleDayIso).not.toBeNull();
+    const singleDay = new Date(singleDayIso ?? "");
+    expect(singleDay.getFullYear()).toBe(2026);
+    expect(singleDay.getMonth()).toBe(11);
+    expect(singleDay.getDate()).toBe(16);
+    expect(singleDay.getHours()).toBe(23);
+    expect(singleDay.getMinutes()).toBe(0);
+
+    const multiDayIso = computeGarageScheduleEndsAt({
+      startDate: "2026-12-19",
+      endDate: "2026-12-20",
+      endTime: "18:30",
+    });
+    expect(multiDayIso).not.toBeNull();
+    const multiDay = new Date(multiDayIso ?? "");
+    expect(multiDay.getDate()).toBe(20);
+    expect(multiDay.getHours()).toBe(18);
+    expect(multiDay.getMinutes()).toBe(30);
+
+    expect(
+      computeGarageScheduleEndsAt({
+        startDate: "invalid",
+        endTime: "23:00",
+      }),
+    ).toBeNull();
   });
 });

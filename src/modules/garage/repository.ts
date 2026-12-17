@@ -29,7 +29,12 @@ export interface GarageRepository {
     title: string;
     availabilityText: string;
     notes: string | null;
+    endsAt: Date | null;
   }): Promise<GarageListingDto>;
+  completeExpiredLoans(params: {
+    condominiumId: string;
+    now: Date;
+  }): Promise<number>;
   listVisibleBoardLoans(params: {
     condominiumId: string;
     viewerUserId: string;
@@ -51,6 +56,7 @@ export interface GarageRepository {
       title?: string;
       availabilityText?: string;
       notes?: string | null;
+      endsAt?: Date | null;
     };
   }): Promise<GarageListingDto | null>;
   acceptLoanAtomically(params: {
@@ -58,20 +64,17 @@ export interface GarageRepository {
     condominiumId: string;
     lenderId: string;
     now: Date;
+    spotLabel: string | null;
     mapId: string | null;
     pinX: number | null;
     pinY: number | null;
   }): Promise<GarageListingDto>;
-  cancelAcceptedLoanAtomically(params: {
+  cancelLoanAtomically(params: {
     id: string;
     condominiumId: string;
     actorUserId: string;
+    now: Date;
   }): Promise<CancelledGarageLoanResult>;
-  completeLoanAtomically(params: {
-    id: string;
-    condominiumId: string;
-    actorUserId: string;
-  }): Promise<GarageListingDto>;
 }
 
 interface RawGarageListingRow {
@@ -83,10 +86,12 @@ interface RawGarageListingRow {
   title: string;
   availabilityText: string;
   notes: string | null;
+  spotLabel: string | null;
   pinX: number | null;
   pinY: number | null;
   status: GarageLoanStatus;
   acceptedAt: Date | null;
+  endsAt: Date | null;
   createdAt: Date;
   map: { floorName: string } | null;
 }
@@ -120,10 +125,12 @@ function mapListingDto(
     title: row.title,
     availabilityText: row.availabilityText,
     notes: row.notes,
+    spotLabel: row.spotLabel,
     pinX: row.pinX,
     pinY: row.pinY,
     status: row.status,
     acceptedAt: row.acceptedAt ? row.acceptedAt.toISOString() : null,
+    endsAt: row.endsAt ? row.endsAt.toISOString() : null,
     createdAt: row.createdAt.toISOString(),
     requester:
       participants.get(row.requesterId) ?? fallbackParticipant(row.requesterId),
@@ -262,6 +269,7 @@ export function createGarageRepository(db?: PrismaClient): GarageRepository {
           title: input.title,
           availabilityText: input.availabilityText,
           notes: input.notes,
+          endsAt: input.endsAt,
           status: "OPEN",
         },
         include: listingInclude,
@@ -273,6 +281,18 @@ export function createGarageRepository(db?: PrismaClient): GarageRepository {
         [created.requesterId],
       );
       return mapListingDto(created, participants);
+    },
+
+    async completeExpiredLoans({ condominiumId, now }) {
+      const result = await prisma.garageListing.updateMany({
+        where: {
+          condominiumId,
+          status: { in: ["OPEN", "ACCEPTED"] },
+          endsAt: { not: null, lte: now },
+        },
+        data: { status: "COMPLETED" },
+      });
+      return result.count;
     },
 
     async listVisibleBoardLoans({ condominiumId, viewerUserId, mapId }) {
@@ -374,6 +394,7 @@ export function createGarageRepository(db?: PrismaClient): GarageRepository {
       condominiumId,
       lenderId,
       now,
+      spotLabel,
       mapId,
       pinX,
       pinY,
@@ -385,6 +406,7 @@ export function createGarageRepository(db?: PrismaClient): GarageRepository {
             id: true,
             requesterId: true,
             status: true,
+            endsAt: true,
           },
         });
 
@@ -401,6 +423,22 @@ export function createGarageRepository(db?: PrismaClient): GarageRepository {
             "CANNOT_ACCEPT_OWN_REQUEST",
             400,
             "Você não pode aceitar a própria solicitação.",
+          );
+        }
+
+        if (
+          listing.status === "OPEN" &&
+          listing.endsAt &&
+          listing.endsAt.getTime() <= now.getTime()
+        ) {
+          await tx.garageListing.updateMany({
+            where: { id, condominiumId, status: "OPEN" },
+            data: { status: "COMPLETED" },
+          });
+          throw new AppError(
+            "ITEM_NOT_AVAILABLE",
+            409,
+            "Este pedido já terminou e foi concluído automaticamente.",
           );
         }
 
@@ -450,6 +488,7 @@ export function createGarageRepository(db?: PrismaClient): GarageRepository {
             status: "ACCEPTED",
             lenderId,
             acceptedAt: now,
+            spotLabel,
             mapId: targetMapId,
             pinX: targetPinX,
             pinY: targetPinY,
@@ -485,9 +524,9 @@ export function createGarageRepository(db?: PrismaClient): GarageRepository {
       return mapListingDto(refreshed, participants);
     },
 
-    async cancelAcceptedLoanAtomically({ id, condominiumId, actorUserId }) {
-      const { refreshed, previousLenderId } = await prisma.$transaction(
-        async (tx) => {
+    async cancelLoanAtomically({ id, condominiumId, actorUserId, now }) {
+      const { refreshed, previousLenderId, reopenedForNeighbors } =
+        await prisma.$transaction(async (tx) => {
           const listing = await tx.garageListing.findFirst({
             where: { id, condominiumId },
             select: {
@@ -495,6 +534,7 @@ export function createGarageRepository(db?: PrismaClient): GarageRepository {
               requesterId: true,
               lenderId: true,
               status: true,
+              endsAt: true,
             },
           });
 
@@ -508,7 +548,16 @@ export function createGarageRepository(db?: PrismaClient): GarageRepository {
 
           const isRequester = listing.requesterId === actorUserId;
           const isLender = listing.lenderId === actorUserId;
-          if (!isRequester && !isLender) {
+
+          if (listing.status === "OPEN" && !isRequester) {
+            throw new AppError(
+              "FORBIDDEN",
+              403,
+              "Apenas o solicitante pode cancelar este pedido.",
+            );
+          }
+
+          if (listing.status === "ACCEPTED" && !isRequester && !isLender) {
             throw new AppError(
               "FORBIDDEN",
               403,
@@ -516,27 +565,117 @@ export function createGarageRepository(db?: PrismaClient): GarageRepository {
             );
           }
 
-          if (listing.status !== "ACCEPTED" || !listing.lenderId) {
+          if (listing.status === "COMPLETED") {
             throw new AppError(
-              "LOAN_NOT_ACCEPTED",
+              "LOAN_ALREADY_COMPLETED",
               409,
-              "Apenas empréstimos aceitos podem ser cancelados.",
+              "Este empréstimo já foi concluído.",
             );
           }
 
-          const prevLenderId = listing.lenderId;
+          if (listing.status === "CANCELLED") {
+            throw new AppError(
+              "LOAN_ALREADY_CANCELLED",
+              409,
+              "Esta solicitação já foi cancelada.",
+            );
+          }
 
+          if (listing.endsAt && listing.endsAt.getTime() <= now.getTime()) {
+            await tx.garageListing.updateMany({
+              where: { id, condominiumId, status: listing.status },
+              data: { status: "COMPLETED" },
+            });
+            throw new AppError(
+              "LOAN_ALREADY_COMPLETED",
+              409,
+              "Este empréstimo já terminou e foi concluído automaticamente.",
+            );
+          }
+
+          // Case 1: Requester cancels OPEN request -> CANCELLED
+          if (listing.status === "OPEN") {
+            const updated = await tx.garageListing.updateMany({
+              where: {
+                id,
+                condominiumId,
+                status: "OPEN",
+                requesterId: actorUserId,
+              },
+              data: { status: "CANCELLED" },
+            });
+
+            if (updated.count === 0) {
+              throw new AppError(
+                "LOAN_NOT_AVAILABLE",
+                409,
+                "Este pedido não está mais disponível para cancelamento.",
+              );
+            }
+
+            const row = await tx.garageListing.findFirst({
+              where: { id, condominiumId },
+              include: listingInclude,
+            });
+            return {
+              refreshed: row,
+              previousLenderId: null,
+              reopenedForNeighbors: false,
+            };
+          }
+
+          // Case 2: Requester cancels ACCEPTED loan -> CANCELLED (keeps lenderId for history)
+          if (isRequester) {
+            const prevLenderId = listing.lenderId;
+            const updated = await tx.garageListing.updateMany({
+              where: {
+                id,
+                condominiumId,
+                status: "ACCEPTED",
+                requesterId: actorUserId,
+              },
+              data: {
+                status: "CANCELLED",
+                mapId: null,
+                pinX: null,
+                pinY: null,
+                spotLabel: null,
+              },
+            });
+
+            if (updated.count === 0) {
+              throw new AppError(
+                "LOAN_NOT_ACCEPTED",
+                409,
+                "Este empréstimo não está mais ativo para cancelamento.",
+              );
+            }
+
+            const row = await tx.garageListing.findFirst({
+              where: { id, condominiumId },
+              include: listingInclude,
+            });
+            return {
+              refreshed: row,
+              previousLenderId: prevLenderId,
+              reopenedForNeighbors: false,
+            };
+          }
+
+          // Case 3: Lender cancels ACCEPTED loan -> reverts to OPEN for neighbors
+          const prevLenderId = listing.lenderId;
           const updated = await tx.garageListing.updateMany({
             where: {
               id,
               condominiumId,
               status: "ACCEPTED",
-              lenderId: prevLenderId,
+              lenderId: actorUserId,
             },
             data: {
               status: "OPEN",
               lenderId: null,
               acceptedAt: null,
+              spotLabel: null,
               mapId: null,
               pinX: null,
               pinY: null,
@@ -556,9 +695,12 @@ export function createGarageRepository(db?: PrismaClient): GarageRepository {
             include: listingInclude,
           });
 
-          return { refreshed: row, previousLenderId: prevLenderId };
-        },
-      );
+          return {
+            refreshed: row,
+            previousLenderId: prevLenderId,
+            reopenedForNeighbors: true,
+          };
+        });
 
       if (!refreshed) {
         throw new AppError(
@@ -576,98 +718,12 @@ export function createGarageRepository(db?: PrismaClient): GarageRepository {
       return {
         listing: mapListingDto(refreshed, participants),
         previousLenderId,
-        previousLender:
-          participants.get(previousLenderId) ??
-          fallbackParticipant(previousLenderId),
+        previousLender: previousLenderId
+          ? (participants.get(previousLenderId) ??
+            fallbackParticipant(previousLenderId))
+          : null,
+        reopenedForNeighbors,
       };
-    },
-
-    async completeLoanAtomically({ id, condominiumId, actorUserId }) {
-      const refreshed = await prisma.$transaction(async (tx) => {
-        const listing = await tx.garageListing.findFirst({
-          where: { id, condominiumId },
-          select: {
-            id: true,
-            requesterId: true,
-            lenderId: true,
-            status: true,
-          },
-        });
-
-        if (!listing) {
-          throw new AppError(
-            "GARAGE_LISTING_NOT_FOUND",
-            404,
-            "Pedido de vaga não encontrado.",
-          );
-        }
-
-        if (listing.status === "COMPLETED") {
-          throw new AppError(
-            "LOAN_ALREADY_COMPLETED",
-            409,
-            "Este empréstimo já foi concluído.",
-          );
-        }
-
-        if (listing.status === "OPEN" && listing.requesterId !== actorUserId) {
-          throw new AppError(
-            "FORBIDDEN",
-            403,
-            "Apenas o solicitante pode encerrar um pedido em aberto.",
-          );
-        }
-
-        if (
-          listing.status === "ACCEPTED" &&
-          listing.requesterId !== actorUserId &&
-          listing.lenderId !== actorUserId
-        ) {
-          throw new AppError(
-            "FORBIDDEN",
-            403,
-            "Apenas os envolvidos podem concluir este empréstimo.",
-          );
-        }
-
-        const updated = await tx.garageListing.updateMany({
-          where: {
-            id,
-            condominiumId,
-            status: listing.status,
-          },
-          data: {
-            status: "COMPLETED",
-          },
-        });
-
-        if (updated.count === 0) {
-          throw new AppError(
-            "LOAN_ALREADY_COMPLETED",
-            409,
-            "Este empréstimo já foi atualizado.",
-          );
-        }
-
-        return tx.garageListing.findFirst({
-          where: { id, condominiumId },
-          include: listingInclude,
-        });
-      });
-
-      if (!refreshed) {
-        throw new AppError(
-          "GARAGE_LISTING_NOT_FOUND",
-          404,
-          "Pedido de vaga não encontrado.",
-        );
-      }
-
-      const participants = await loadParticipantsMap(prisma, condominiumId, [
-        refreshed.requesterId,
-        refreshed.lenderId,
-      ]);
-      return mapListingDto(refreshed, participants);
     },
   };
 }

@@ -166,7 +166,11 @@ export function GarageFloorPlan(props: GarageFloorPlanProps) {
                 key={listing.id}
                 type="button"
                 onClick={() => props.onSelectListing(listing)}
-                aria-label={`Empréstimo: ${listing.title}`}
+                aria-label={
+                  listing.spotLabel
+                    ? `Empréstimo: ${listing.title} (${listing.spotLabel})`
+                    : `Empréstimo: ${listing.title}`
+                }
                 aria-pressed={isSelected}
                 style={{
                   left: `${listing.pinX * 100}%`,
@@ -176,6 +180,11 @@ export function GarageFloorPlan(props: GarageFloorPlanProps) {
                   isSelected ? "z-20 scale-125" : "z-10 hover:scale-110"
                 }`}
               >
+                {isSelected && listing.spotLabel ? (
+                  <span className="mb-1 block -translate-x-1/2 left-1/2 relative whitespace-nowrap rounded-full bg-slate-900 px-2 py-0.5 text-[10px] font-bold text-white shadow-md">
+                    {listing.spotLabel}
+                  </span>
+                ) : null}
                 <span
                   className={`inline-flex h-7 w-7 items-center justify-center rounded-full border-2 border-white shadow-md ${
                     isSelected

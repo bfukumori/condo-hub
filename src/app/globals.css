@@ -38,3 +38,14 @@ input[type="checkbox"][switch]:focus-visible {
   outline: 3px solid var(--brand-primary, #0f766e);
   outline-offset: 4px;
 }
+
+[role="tab"] {
+  position: relative;
+}
+
+[role="tab"][aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0.5rem 0;
+  border-block-end: 2px solid var(--brand-primary, #0f766e);
+}

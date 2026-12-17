@@ -30,6 +30,7 @@ export function OfferGarageSpotDialog({
   errorMessage: string | null;
   onClose: () => void;
   onConfirm: (pin: {
+    spotLabel: string;
     mapId: string | null;
     pinX: number | null;
     pinY: number | null;
@@ -38,6 +39,7 @@ export function OfferGarageSpotDialog({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [maps, setMaps] = useState<GarageMapDto[]>(initialMaps ?? []);
   const [loadingMaps, setLoadingMaps] = useState(false);
+  const [spotLabel, setSpotLabel] = useState("");
   const [selectedMapId, setSelectedMapId] = useState("");
   const [selectedPin, setSelectedPin] = useState<PinCoordinates | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -81,6 +83,7 @@ export function OfferGarageSpotDialog({
     dialog.setAttribute("closedby", "any");
 
     if (open && target && !dialog.open) {
+      setSpotLabel("");
       setSelectedMapId("");
       setSelectedPin(null);
       setLocalError(null);
@@ -140,6 +143,12 @@ export function OfferGarageSpotDialog({
     event.preventDefault();
     setLocalError(null);
 
+    const trimmedSpotLabel = spotLabel.trim();
+    if (trimmedSpotLabel.length === 0) {
+      setLocalError("Informe qual vaga você vai emprestar (ex: Vaga 42).");
+      return;
+    }
+
     if (selectedMap && !selectedPin) {
       setLocalError(
         'Toque na planta para marcar sua vaga ou selecione "Não marcar na planta".',
@@ -148,6 +157,7 @@ export function OfferGarageSpotDialog({
     }
 
     onConfirm({
+      spotLabel: trimmedSpotLabel,
       mapId: selectedMap ? selectedMap.id : null,
       pinX: selectedMap && selectedPin ? selectedPin.pinX : null,
       pinY: selectedMap && selectedPin ? selectedPin.pinY : null,
@@ -197,6 +207,31 @@ export function OfferGarageSpotDialog({
             <p className="text-xs text-slate-600">
               Vizinho: <strong>{target.requesterName}</strong> (
               {target.requesterUnit})
+            </p>
+          </div>
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor="offer-garage-spot-label"
+              className="block text-xs font-semibold text-slate-700"
+            >
+              Qual vaga você vai emprestar?
+            </label>
+            <input
+              id="offer-garage-spot-label"
+              type="text"
+              required
+              maxLength={100}
+              value={spotLabel}
+              onChange={(e) => {
+                setSpotLabel(e.target.value);
+                setLocalError(null);
+              }}
+              placeholder="Ex: Vaga 42 • Subsolo 1 (perto do elevador)"
+              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+            />
+            <p className="text-[11px] text-slate-500">
+              Fica salvo no app para o vizinho consultar sempre que precisar.
             </p>
           </div>
 

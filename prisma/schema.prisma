@@ -22,6 +22,7 @@ enum GarageLoanStatus {
   OPEN
   ACCEPTED
   COMPLETED
+  CANCELLED
 }
 
 enum ListingStatus {
@@ -154,15 +155,18 @@ model GarageListing {
   title            String
   availabilityText String
   notes            String?
+  spotLabel        String?
   pinX             Float?
   pinY             Float?
   status           GarageLoanStatus @default(OPEN)
   acceptedAt       DateTime?
+  endsAt           DateTime?
   createdAt        DateTime         @default(now())
 
   map GarageMap? @relation(fields: [mapId], references: [id])
 
   @@index([condominiumId, status])
+  @@index([condominiumId, status, endsAt])
   @@index([condominiumId, requesterId])
   @@index([condominiumId, lenderId])
 }

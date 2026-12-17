@@ -40,6 +40,9 @@ export function createNotificationsService(deps?: NotificationsServiceDeps) {
     }): Promise<NotificationsListDto> {
       const repo = getRepo();
       const pushSender = getPushSender();
+      await getGarageService()
+        .syncExpiredLoans?.({ actor: params.actor })
+        .catch(() => undefined);
       const [notifications, unreadCount] = await Promise.all([
         repo.listNotificationsForUser({
           condominiumId: params.actor.condominiumId,
@@ -208,10 +211,13 @@ export function createNotificationsService(deps?: NotificationsServiceDeps) {
       });
 
       const title = `${lenderFirstName} (${lenderBlock} • ${lenderUnit}) emprestou uma vaga para você!`;
-      const floorHint = params.listing.floorName
-        ? ` Local marcado na planta: ${params.listing.floorName}.`
+      const spotHint = params.listing.spotLabel
+        ? ` Vaga: ${params.listing.spotLabel}.`
         : "";
-      const body = `Seu pedido "${params.listing.title}" foi confirmado.${floorHint} Combine os detalhes pelo WhatsApp.`;
+      const floorHint = params.listing.floorName
+        ? ` Pavimento: ${params.listing.floorName}.`
+        : "";
+      const body = `Seu pedido "${params.listing.title}" foi confirmado.${spotHint}${floorHint} Combine os detalhes pelo WhatsApp.`;
       const targetUrl = params.listing.mapId
         ? `/garage?view=map&listingId=${params.listing.id}`
         : "/garage";
@@ -264,20 +270,22 @@ export function createNotificationsService(deps?: NotificationsServiceDeps) {
         ? params.listing.requesterId
         : params.previousLenderId;
 
-      await repo.updateGarageRequestNotificationForUser({
-        condominiumId: params.actor.condominiumId,
-        userId: params.previousLenderId,
-        targetId: params.listing.id,
-        responseStatus: lenderCancelled ? "DECLINED" : "PENDING",
-      });
+      if (lenderCancelled) {
+        await repo.updateGarageRequestNotificationForUser({
+          condominiumId: params.actor.condominiumId,
+          userId: params.previousLenderId,
+          targetId: params.listing.id,
+          responseStatus: "DECLINED",
+        });
+      }
 
       const title = lenderCancelled
         ? `${params.previousLender.firstName} (${params.previousLender.block} • ${params.previousLender.unit}) cancelou o empréstimo da vaga`
-        : `${params.listing.requester.firstName} (${params.listing.requester.block} • ${params.listing.requester.unit}) cancelou o empréstimo`;
+        : `${params.listing.requester.firstName} (${params.listing.requester.block} • ${params.listing.requester.unit}) cancelou a solicitação de vaga`;
 
       const body = lenderCancelled
         ? `Atenção: a vaga para "${params.listing.title}" não está mais reservada. Seu pedido voltou a ficar em aberto para outros vizinhos.`
-        : `O empréstimo para "${params.listing.title}" foi cancelado. Sua vaga está liberada.`;
+        : `A solicitação "${params.listing.title}" foi cancelada. Sua vaga está liberada.`;
 
       await repo.createNotification({
         condominiumId: params.actor.condominiumId,
@@ -493,6 +501,7 @@ export function createNotificationsService(deps?: NotificationsServiceDeps) {
         actor: params.actor,
         id: existing.targetId,
         input: {
+          spotLabel: parsed.spotLabel ?? null,
           mapId: parsed.mapId ?? null,
           pinX: parsed.pinX ?? null,
           pinY: parsed.pinY ?? null,

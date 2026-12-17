@@ -3,7 +3,6 @@
 import {
   AlertTriangle,
   Bell,
-  BellRing,
   Check,
   CheckCircle2,
   HandHelping,
@@ -18,16 +17,10 @@ import {
   type WhatsAppContactTarget,
 } from "@/components/contacts/whatsapp-contact-sheet";
 import { OfferGarageSpotDialog } from "@/components/garage/offer-garage-spot-dialog";
-import { SwitchInput } from "@/components/ui/switch-input";
 import {
   emitGarageUpdated,
   NOTIFICATIONS_UPDATED_EVENT,
 } from "@/lib/client/live-events";
-import {
-  getCurrentPushSubscription,
-  isWebPushSupported,
-  subscribeToWebPush,
-} from "@/lib/client/push-notifications";
 import type {
   NotificationItemDto,
   NotificationsListDto,
@@ -38,13 +31,6 @@ export function NotificationsBell() {
   const [open, setOpen] = useState(false);
   const [notifications, setNotifications] = useState<NotificationItemDto[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
-  const [notifyGarageRequests, setNotifyGarageRequests] = useState(true);
-  const [notifyServiceRequests, setNotifyServiceRequests] = useState(true);
-  const [pushConfigured, setPushConfigured] = useState(false);
-  const [vapidPublicKey, setVapidPublicKey] = useState<string | null>(null);
-  const [pushSubscribed, setPushSubscribed] = useState(false);
-  const [pushBusy, setPushBusy] = useState(false);
-  const [prefBusy, setPrefBusy] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [acceptingNotif, setAcceptingNotif] =
@@ -62,10 +48,6 @@ export function NotificationsBell() {
       const data = (await response.json()) as NotificationsListDto;
       setNotifications(data.notifications);
       setUnreadCount(data.unreadCount);
-      setNotifyGarageRequests(data.notifyGarageRequests);
-      setNotifyServiceRequests(data.notifyServiceRequests);
-      setPushConfigured(data.pushConfigured);
-      setVapidPublicKey(data.vapidPublicKey);
     } catch {
       // Ignore transient network errors when polling unread count.
     }
@@ -73,12 +55,6 @@ export function NotificationsBell() {
 
   useEffect(() => {
     void loadNotifications();
-
-    if (isWebPushSupported()) {
-      void getCurrentPushSubscription().then((sub) => {
-        setPushSubscribed(Boolean(sub));
-      });
-    }
 
     const triggerRefreshIfVisible = () => {
       if (document.visibilityState === "visible") {
@@ -185,68 +161,15 @@ export function NotificationsBell() {
     };
   }, []);
 
-  async function handleTogglePreference(
-    field: "notifyGarageRequests" | "notifyServiceRequests",
-    nextValue: boolean,
-  ) {
-    setPrefBusy(true);
-    setErrorMessage(null);
-    if (field === "notifyGarageRequests") {
-      setNotifyGarageRequests(nextValue);
-    } else {
-      setNotifyServiceRequests(nextValue);
-    }
-
-    try {
-      const response = await fetch("/api/notifications/preferences", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ [field]: nextValue }),
-      });
-      if (!response.ok) {
-        if (field === "notifyGarageRequests") {
-          setNotifyGarageRequests(!nextValue);
-        } else {
-          setNotifyServiceRequests(!nextValue);
-        }
-        setErrorMessage("Não foi possível atualizar sua preferência.");
-      }
-    } catch {
-      if (field === "notifyGarageRequests") {
-        setNotifyGarageRequests(!nextValue);
-      } else {
-        setNotifyServiceRequests(!nextValue);
-      }
-      setErrorMessage("Erro de conexão ao salvar preferência.");
-    } finally {
-      setPrefBusy(false);
-    }
-  }
-
-  async function handleEnablePush() {
-    if (!vapidPublicKey) {
-      return;
-    }
-    setPushBusy(true);
-    setErrorMessage(null);
-    try {
-      await subscribeToWebPush(vapidPublicKey);
-      setPushSubscribed(true);
-    } catch (error) {
-      setErrorMessage(
-        error instanceof Error
-          ? error.message
-          : "Não foi possível ativar notificações no celular.",
-      );
-    } finally {
-      setPushBusy(false);
-    }
-  }
-
   async function handleRespond(
     notification: NotificationItemDto,
     action: "ACCEPT" | "DECLINE" | "READ",
-    pin?: { mapId: string | null; pinX: number | null; pinY: number | null },
+    pin?: {
+      spotLabel: string;
+      mapId: string | null;
+      pinX: number | null;
+      pinY: number | null;
+    },
   ) {
     setBusyId(notification.id);
     setErrorMessage(null);
@@ -262,6 +185,7 @@ export function NotificationsBell() {
           action,
           ...(pin
             ? {
+                spotLabel: pin.spotLabel,
                 mapId: pin.mapId,
                 pinX: pin.pinX,
                 pinY: pin.pinY,
@@ -346,13 +270,6 @@ export function NotificationsBell() {
     }
   }
 
-  const canOfferPushSetup =
-    (notifyGarageRequests || notifyServiceRequests) &&
-    pushConfigured &&
-    Boolean(vapidPublicKey) &&
-    !pushSubscribed &&
-    isWebPushSupported();
-
   return (
     <>
       <button
@@ -411,58 +328,6 @@ export function NotificationsBell() {
         </div>
 
         <div className="max-h-[75dvh] space-y-4 overflow-y-auto p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
-          <div className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-3">
-            <div className="flex items-center justify-between gap-3">
-              <label
-                htmlFor="notif-sheet-switch"
-                className="text-xs font-semibold text-slate-800"
-              >
-                Receber pedidos de vaga
-              </label>
-              <SwitchInput
-                id="notif-sheet-switch"
-                checked={notifyGarageRequests}
-                disabled={prefBusy}
-                onChange={(checked) => {
-                  void handleTogglePreference("notifyGarageRequests", checked);
-                }}
-              />
-            </div>
-
-            <div className="flex items-center justify-between gap-3 border-t border-slate-200 pt-2">
-              <label
-                htmlFor="notif-sheet-services-switch"
-                className="text-xs font-semibold text-slate-800"
-              >
-                Receber solicitações de serviços
-              </label>
-              <SwitchInput
-                id="notif-sheet-services-switch"
-                checked={notifyServiceRequests}
-                disabled={prefBusy}
-                onChange={(checked) => {
-                  void handleTogglePreference("notifyServiceRequests", checked);
-                }}
-              />
-            </div>
-          </div>
-
-          {canOfferPushSetup ? (
-            <button
-              type="button"
-              disabled={pushBusy}
-              onClick={handleEnablePush}
-              className="flex w-full items-center justify-center gap-2 rounded-xl border border-teal-200 bg-teal-50 px-3.5 py-2.5 text-xs font-semibold text-teal-900 transition-colors hover:bg-teal-100 disabled:opacity-60"
-            >
-              <BellRing className="h-4 w-4" aria-hidden="true" />
-              <span>
-                {pushBusy
-                  ? "Ativando alertas..."
-                  : "Ativar alertas no celular (Push)"}
-              </span>
-            </button>
-          ) : null}
-
           {errorMessage ? (
             <div
               role="alert"
@@ -550,7 +415,12 @@ export function NotificationsBell() {
                               className="h-4 w-4 shrink-0"
                               aria-hidden="true"
                             />
-                            <span>Você emprestou sua vaga</span>
+                            <span>
+                              Você emprestou sua vaga
+                              {item.target?.spotLabel
+                                ? ` (${item.target.spotLabel})`
+                                : ""}
+                            </span>
                           </div>
                           {item.target ? (
                             <button
@@ -595,6 +465,10 @@ export function NotificationsBell() {
                       ) : item.target?.status === "ACCEPTED" ? (
                         <p className="rounded-xl bg-slate-100 px-3 py-2 text-center text-[11px] font-medium text-slate-600">
                           Outro morador já emprestou uma vaga para este pedido.
+                        </p>
+                      ) : item.target?.status === "CANCELLED" ? (
+                        <p className="rounded-xl bg-slate-100 px-3 py-2 text-center text-[11px] font-medium text-slate-600">
+                          Esta solicitação de vaga foi cancelada.
                         </p>
                       ) : (
                         <p className="rounded-xl bg-slate-100 px-3 py-2 text-center text-[11px] font-medium text-slate-600">
@@ -696,6 +570,20 @@ export function NotificationsBell() {
                       </div>
                     ) : (
                       <div className="space-y-2">
+                        {item.target?.spotLabel || item.target?.floorName ? (
+                          <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-950">
+                            <span className="font-semibold">Vaga: </span>
+                            <span className="font-bold">
+                              {item.target.spotLabel ?? item.target.floorName}
+                            </span>
+                            {item.target.spotLabel && item.target.floorName ? (
+                              <span className="text-emerald-800">
+                                {" "}
+                                • {item.target.floorName}
+                              </span>
+                            ) : null}
+                          </div>
+                        ) : null}
                         {item.target?.status === "ACCEPTED" &&
                         item.target.lenderId &&
                         item.target.lenderFirstName ? (

@@ -158,6 +158,7 @@ async function loadTargetsMap(
       id: true,
       title: true,
       availabilityText: true,
+      spotLabel: true,
       mapId: true,
       status: true,
       requesterId: true,
@@ -240,6 +241,7 @@ async function loadTargetsMap(
       lenderUnit: isInvolved && listing.lenderId ? (lender?.unit ?? "-") : null,
       lenderWhatsappMasked:
         isInvolved && listing.lenderId ? (lender?.whatsappMasked ?? "") : null,
+      spotLabel: isInvolved ? listing.spotLabel : null,
       mapId: isInvolved ? listing.mapId : null,
       floorName: isInvolved ? (listing.map?.floorName ?? null) : null,
     });

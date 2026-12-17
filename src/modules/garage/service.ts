@@ -90,6 +90,16 @@ export function createGarageService(
         title: parsed.title,
         availabilityText: parsed.availabilityText,
         notes: parsed.notes ?? null,
+        endsAt: parsed.endsAt ? new Date(parsed.endsAt) : null,
+      });
+    },
+
+    async syncExpiredLoans(params: {
+      actor: ApprovedMembershipContext;
+    }): Promise<number> {
+      return getRepo().completeExpiredLoans({
+        condominiumId: params.actor.condominiumId,
+        now: nowFn(),
       });
     },
 
@@ -98,7 +108,12 @@ export function createGarageService(
       query?: unknown;
     }): Promise<GarageListingDto[]> {
       const parsed = listGarageListingsQuerySchema.parse(params.query ?? {});
-      return getRepo().listVisibleBoardLoans({
+      const repository = getRepo();
+      await repository.completeExpiredLoans({
+        condominiumId: params.actor.condominiumId,
+        now: nowFn(),
+      });
+      return repository.listVisibleBoardLoans({
         condominiumId: params.actor.condominiumId,
         viewerUserId: params.actor.user.id,
         mapId: parsed.mapId,
@@ -108,7 +123,12 @@ export function createGarageService(
     async listMyLoans(params: {
       actor: ApprovedMembershipContext;
     }): Promise<GarageListingDto[]> {
-      return getRepo().listLoansByParticipant({
+      const repository = getRepo();
+      await repository.completeExpiredLoans({
+        condominiumId: params.actor.condominiumId,
+        now: nowFn(),
+      });
+      return repository.listLoansByParticipant({
         condominiumId: params.actor.condominiumId,
         userId: params.actor.user.id,
       });
@@ -154,7 +174,16 @@ export function createGarageService(
         id: params.id,
         condominiumId: params.actor.condominiumId,
         requesterId: params.actor.user.id,
-        data: parsed,
+        data: {
+          ...(parsed.title !== undefined ? { title: parsed.title } : {}),
+          ...(parsed.availabilityText !== undefined
+            ? { availabilityText: parsed.availabilityText }
+            : {}),
+          ...(parsed.notes !== undefined ? { notes: parsed.notes } : {}),
+          ...(parsed.endsAt !== undefined
+            ? { endsAt: parsed.endsAt ? new Date(parsed.endsAt) : null }
+            : {}),
+        },
       });
 
       if (!updated) {
@@ -180,6 +209,7 @@ export function createGarageService(
         condominiumId: params.actor.condominiumId,
         lenderId: params.actor.user.id,
         now: nowFn(),
+        spotLabel: parsed.spotLabel ?? null,
         mapId: parsed.mapId ?? null,
         pinX: parsed.pinX ?? null,
         pinY: parsed.pinY ?? null,
@@ -190,21 +220,11 @@ export function createGarageService(
       actor: ApprovedMembershipContext;
       id: string;
     }): Promise<CancelledGarageLoanResult> {
-      return getRepo().cancelAcceptedLoanAtomically({
+      return getRepo().cancelLoanAtomically({
         id: params.id,
         condominiumId: params.actor.condominiumId,
         actorUserId: params.actor.user.id,
-      });
-    },
-
-    async completeLoan(params: {
-      actor: ApprovedMembershipContext;
-      id: string;
-    }): Promise<GarageListingDto> {
-      return getRepo().completeLoanAtomically({
-        id: params.id,
-        condominiumId: params.actor.condominiumId,
-        actorUserId: params.actor.user.id,
+        now: nowFn(),
       });
     },
   };

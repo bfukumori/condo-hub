@@ -221,3 +221,28 @@ export function formatGarageSchedule(input: {
   const endLabel = formatDayLabel(end, now);
   return `${startLabel} (${input.startTime}) até ${endLabel} (${input.endTime})`;
 }
+
+export function computeGarageScheduleEndsAt(input: {
+  startDate: string;
+  endDate?: string;
+  endTime: string;
+}): string | null {
+  const resolvedEndIso = input.endDate?.trim() || input.startDate;
+  const end = parseLocalDateIso(resolvedEndIso);
+  const endMinutes = parseTimeMinutes(input.endTime);
+
+  if (!end || endMinutes === null) {
+    return null;
+  }
+
+  const endsAt = new Date(
+    end.getFullYear(),
+    end.getMonth(),
+    end.getDate(),
+    Math.floor(endMinutes / 60),
+    endMinutes % 60,
+    0,
+    0,
+  );
+  return endsAt.toISOString();
+}

@@ -287,10 +287,12 @@ describe("notifications service", () => {
     title: "Vaga para visita hoje à noite",
     availabilityText: "Hoje (16/12), das 19:00 às 23:00",
     notes: null,
+    spotLabel: null,
     pinX: null,
     pinY: null,
     status: "OPEN",
     acceptedAt: null,
+    endsAt: null,
     createdAt: new Date().toISOString(),
     requester: {
       id: "author-1",
@@ -405,6 +407,7 @@ describe("notifications service", () => {
     const acceptedListing: GarageListingDto = {
       ...sampleListing,
       lenderId: "neighbor-1",
+      spotLabel: "Vaga 42 • Subsolo 1",
       status: "ACCEPTED",
       acceptedAt: new Date().toISOString(),
       lender: {
@@ -417,7 +420,8 @@ describe("notifications service", () => {
     };
 
     const fakeGarageService = {
-      async acceptLoan() {
+      async acceptLoan(params: { input?: { spotLabel?: string | null } }) {
+        expect(params.input?.spotLabel).toBe("Vaga 42 • Subsolo 1");
         return acceptedListing;
       },
     } as unknown as ReturnType<typeof createGarageService>;
@@ -466,11 +470,11 @@ describe("notifications service", () => {
     });
     expect(declined.notification.responseStatus).toBe("DECLINED");
 
-    // neighbor-1 accepts own notification -> accepts loan + notifies requester
+    // neighbor-1 accepts own notification -> accepts loan + notifies requester with spotLabel
     const accepted = await service.respondToNotification({
       actor: makeActor("neighbor-1", "condo-1"),
       notificationId: n1?.id ?? "",
-      input: { action: "ACCEPT" },
+      input: { action: "ACCEPT", spotLabel: "Vaga 42 • Subsolo 1" },
     });
     expect(accepted.notification.responseStatus).toBe("ACCEPTED");
     expect(accepted.listing?.id).toBe(sampleListing.id);
@@ -480,6 +484,7 @@ describe("notifications service", () => {
       (n) => n.userId === "author-1" && n.type === "GARAGE_LOAN_ACCEPTED",
     );
     expect(authorNotif).toBeDefined();
+    expect(authorNotif?.body).toContain("Vaga: Vaga 42 • Subsolo 1");
   });
 
   it("broadcasts service requests to opted-in residents and notifies only the offer owner on contact", async () => {

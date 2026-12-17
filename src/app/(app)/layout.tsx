@@ -88,7 +88,7 @@ async function ApprovedAppGate({ children }: { children: ReactNode }) {
               </span>
             </span>
             <Link
-              href="/profile#whatsapp"
+              href="/profile?tab=settings#whatsapp"
               className="shrink-0 font-semibold text-amber-950 underline underline-offset-2 hover:text-amber-800"
             >
               Cadastrar
