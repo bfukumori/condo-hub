@@ -18,6 +18,14 @@ export async function assertNotBot(
   if (verification.isBot) {
     console.warn("[security:bot-protection] Blocked automated request", {
       context: options.context ?? "unknown",
+      isVerifiedBot: verification.isVerifiedBot,
+      bypassed: verification.bypassed,
+      ...("verifiedBotName" in verification
+        ? {
+            verifiedBotName: verification.verifiedBotName ?? null,
+            verifiedBotCategory: verification.verifiedBotCategory ?? null,
+          }
+        : {}),
     });
 
     throw new AppError(

@@ -1,6 +1,5 @@
 import { createReservationsService } from "@/modules/reservations/service";
 import { handleRouteError, jsonOk } from "@/shared/http/response";
-import { assertNotBot } from "@/shared/security/bot-protection";
 import { requireApprovedMembership } from "@/shared/security/guards";
 
 export async function GET() {
@@ -18,7 +17,6 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     const actor = await requireApprovedMembership();
-    await assertNotBot({ context: "POST /api/reservations" });
 
     const body: unknown = await request.json();
 

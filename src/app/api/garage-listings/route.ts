@@ -1,7 +1,6 @@
 import { createGarageService } from "@/modules/garage/service";
 import { createNotificationsService } from "@/modules/notifications/service";
 import { handleRouteError, jsonOk } from "@/shared/http/response";
-import { assertNotBot } from "@/shared/security/bot-protection";
 import { requireApprovedMembership } from "@/shared/security/guards";
 
 export async function GET(request: Request) {
@@ -25,7 +24,6 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const actor = await requireApprovedMembership();
-    await assertNotBot({ context: "POST /api/garage-listings" });
 
     const body: unknown = await request.json();
 

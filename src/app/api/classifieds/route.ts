@@ -1,6 +1,5 @@
 import { createClassifiedsService } from "@/modules/classifieds/service";
 import { handleRouteError, jsonOk } from "@/shared/http/response";
-import { assertNotBot } from "@/shared/security/bot-protection";
 import { requireApprovedMembership } from "@/shared/security/guards";
 
 export async function GET(request: Request) {
@@ -25,7 +24,6 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const actor = await requireApprovedMembership();
-    await assertNotBot({ context: "POST /api/classifieds" });
 
     const body: unknown = await request.json();
 
